@@ -1,0 +1,285 @@
+import { NextRequest } from "next/server";
+import { streamText, tool } from "ai";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAI } from "@ai-sdk/openai";
+import { z } from "zod";
+import { buildSystemPrompt, type AgentMode } from "@/lib/agent/prompts";
+import { loadGnoSkill, type SkillTopic } from "@/lib/agent/skills";
+import { checkDemoRateLimit } from "@/lib/agent/rateLimit";
+import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
+import type { Locale } from "@/lib/i18n/types";
+
+const RUNNER_URL = (process.env.GNO_RUNNER_URL || "http://localhost:8080").replace(/\/$/, "");
+const ONYX_RPC = (process.env.NEXT_PUBLIC_ONYX_RPC || "https://rpc.onyx.testnets.gno.land:443").replace(
+  /\/$/,
+  ""
+);
+
+function selectModel(provider: string, modelId: string, byokKey?: string) {
+  if (provider === "anthropic") {
+    const apiKey = byokKey || process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) {
+      throw new Error("Missing Anthropic API key. Provide a key in Settings or switch to Gemini.");
+    }
+    const anthropic = createAnthropic({ apiKey });
+    return anthropic(modelId || "claude-sonnet-4-20250514");
+  }
+
+  if (provider === "openai") {
+    const apiKey = byokKey || process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+      throw new Error("Missing OpenAI API key. Provide a key in Settings or switch to Gemini.");
+    }
+    const openai = createOpenAI({ apiKey });
+    return openai(modelId || "gpt-4.1-mini");
+  }
+
+  const apiKey = byokKey || process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "Missing GEMINI_API_KEY on server. Open 'Model & API Key' in the top bar to paste your own key (BYOK)."
+    );
+  }
+  const google = createGoogleGenerativeAI({ apiKey });
+  return google(modelId || process.env.DEFAULT_AI_MODEL || "gemini-2.5-flash");
+}
+
+async function queryOnyxDirect(abciPath: string, data: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(ONYX_RPC, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: Date.now(),
+        method: "abci_query",
+        params: {
+          path: abciPath,
+          data: Buffer.from(data, "utf8").toString("base64"),
+          height: "0",
+          prove: false,
+        },
+      }),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    const json = await res.json();
+    const abci = json?.result?.response;
+    if (!abci) return JSON.stringify(json);
+    const rb = abci.ResponseBase;
+    const rawB64 = rb?.Data || abci.Value || abci.value || abci.data || "";
+    const val = rawB64 ? Buffer.from(rawB64, "base64").toString("utf8") : "";
+    const hasError =
+      Boolean(rb?.Error) || (abci.code !== undefined && Number(abci.code) !== 0);
+    if (hasError) {
+      const errMsg = rb?.Log || rb?.Error?.["@type"] || abci.log || abci.info || val;
+      return `ABCI error: ${errMsg}`;
+    }
+    return val || "(empty)";
+  } catch (err) {
+    return `Onyx RPC unreachable: ${err instanceof Error ? err.message : "error"}`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const mode: AgentMode = body.mode === "plan" ? "plan" : "build";
+    const locale: Locale = body.locale === "ko" ? "ko" : "en";
+    const modulePath: string =
+      typeof body.modulePath === "string" && body.modulePath.trim()
+        ? body.modulePath.trim()
+        : "gno.land/r/demo/workbench_app";
+    const workspaceFiles: PackageFile[] = Array.isArray(body.files) ? body.files : [];
+
+    const provider: string =
+      typeof body.provider === "string" && body.provider
+        ? body.provider
+        : process.env.DEFAULT_AI_PROVIDER || "google";
+    const modelId: string =
+      typeof body.model === "string" && body.model
+        ? body.model
+        : process.env.DEFAULT_AI_MODEL || "gemini-2.5-flash";
+
+    const byokKey = req.headers.get("x-byok-key")?.trim() || undefined;
+    if (!byokKey) {
+      const limit = Number(process.env.DEMO_DAILY_LIMIT_PER_IP || "15");
+      const ip =
+        req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+        req.headers.get("x-real-ip") ||
+        "local";
+      const rate = checkDemoRateLimit(ip, Number.isFinite(limit) && limit > 0 ? limit : 15);
+      if (!rate.allowed) {
+        return new Response(
+          JSON.stringify({
+            error:
+              "Daily Demo Mode limit reached. Open 'Model & API Key' in the header to supply your own Gemini, Claude, or OpenAI key.",
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    }
+
+    const model = selectModel(provider, modelId, byokKey);
+    const system = buildSystemPrompt({
+      mode,
+      locale,
+      modulePath,
+      files: workspaceFiles,
+    });
+
+    const result = streamText({
+      model,
+      system,
+      messages,
+      maxSteps: 8,
+      tools: {
+        load_gno_skill: tool({
+          description:
+            "Load an Onyx 2026 Gno.land skill reference guide before writing smart contract code.",
+          parameters: z.object({
+            topic: z.enum([
+              "core-guardrails",
+              "interrealm-security",
+              "gnoweb-render-txlink",
+              "tokens-and-banker",
+              "golden-examples",
+            ]),
+          }),
+          execute: async ({ topic }) => {
+            return {
+              topic,
+              content: loadGnoSkill(topic as SkillTopic),
+            };
+          },
+        }),
+        inspect_onyx_realm: tool({
+          description:
+            "Inspect a live package or realm on Gno.land Onyx testnet (vm/qfuncs, vm/qrender, vm/qpkgmeta_json).",
+          parameters: z.object({
+            realmPath: z
+              .string()
+              .describe("Full Gno path, e.g. gno.land/r/sys/users"),
+          }),
+          execute: async ({ realmPath }) => {
+            const clean = realmPath.trim();
+            const renderTarget = clean.includes(":") ? clean : `${clean}:`;
+            const [funcs, render, meta] = await Promise.all([
+              queryOnyxDirect("vm/qfuncs", clean),
+              queryOnyxDirect("vm/qrender", renderTarget),
+              queryOnyxDirect("vm/qpkgmeta_json", clean),
+            ]);
+            return {
+              realmPath: clean,
+              exportedFunctions: funcs.slice(0, 4000),
+              renderSample: render.slice(0, 2000),
+              packageMeta: meta.slice(0, 1000),
+            };
+          },
+        }),
+        verify_gno_package: tool({
+          description:
+            "Compile and test a Gno package bundle via the Gno Verify Runner (falls back to Onyx 2026 static guardrails if offline).",
+          parameters: z.object({
+            modulePath: z.string(),
+            files: z.array(
+              z.object({
+                name: z.string(),
+                body: z.string(),
+              })
+            ),
+          }),
+          execute: async ({ modulePath: targetPath, files }) => {
+            const staticResult = runStaticCheck(targetPath, files);
+            try {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 14000);
+              const res = await fetch(`${RUNNER_URL}/verify`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ modulePath: targetPath, files }),
+                signal: controller.signal,
+                cache: "no-store",
+              }).finally(() => clearTimeout(timer));
+
+              if (res.ok) {
+                const json = await res.json();
+                return {
+                  mode: "gno-runner",
+                  passed: Boolean(json.passed) && staticResult.passed,
+                  testsPassed: json.testsPassed ?? 0,
+                  testsFailed: json.testsFailed ?? 0,
+                  stdout: (json.stdout || "").slice(0, 4000),
+                  stderr: (json.stderr || "").slice(0, 4000),
+                  error: json.error || "",
+                  staticIssues: staticResult.issues,
+                };
+              }
+            } catch {
+              // Fall back cleanly when runner is not running.
+            }
+            return {
+              mode: "static-fallback",
+              passed: staticResult.passed,
+              testsPassed: 0,
+              testsFailed: 0,
+              staticIssues: staticResult.issues,
+              note: "Gno Docker runner is offline; static guardrails evaluated.",
+            };
+          },
+        }),
+        preview_gno_render: tool({
+          description:
+            "Execute Render(renderPath) via the Gno runner to verify gnoweb Markdown/SVG output.",
+          parameters: z.object({
+            modulePath: z.string(),
+            renderPath: z.string().default(""),
+            files: z.array(
+              z.object({
+                name: z.string(),
+                body: z.string(),
+              })
+            ),
+          }),
+          execute: async ({ modulePath: targetPath, renderPath, files }) => {
+            try {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 14000);
+              const res = await fetch(`${RUNNER_URL}/preview`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ modulePath: targetPath, renderPath, files }),
+                signal: controller.signal,
+                cache: "no-store",
+              }).finally(() => clearTimeout(timer));
+              if (res.ok) {
+                return await res.json();
+              }
+            } catch {
+              // Ignore offline runner error.
+            }
+            return {
+              success: false,
+              mode: "static-fallback",
+              error: "Gno Docker runner is offline; preview unavailable.",
+            };
+          },
+        }),
+      },
+    });
+
+    return result.toDataStreamResponse();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Agent request failed";
+    return new Response(JSON.stringify({ error: message }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+}

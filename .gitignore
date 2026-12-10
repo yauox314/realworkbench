@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+studio/node_modules/
+.pnpm-store/
+
+# Next.js build output
+studio/.next/
+studio/out/
+
+# Environment variables
+.env
+.env.local
+studio/.env
+studio/.env.local
+*.env.local
+
+# Go & Gno artifacts
+*.exe
+*.test
+*.out
+runner/runner
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

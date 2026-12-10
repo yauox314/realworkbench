@@ -1,0 +1,2 @@
+module = "gno.land/r/realmworkbench/demo_guestbook"
+gno = "0.9"

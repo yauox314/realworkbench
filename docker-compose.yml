@@ -1,0 +1,51 @@
+services:
+  runner:
+    build:
+      context: ./runner
+      dockerfile: Dockerfile
+    container_name: realmworkbench-runner
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - RUNNER_TIMEOUT_SECONDS=12
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  studio:
+    build:
+      context: ./studio
+      dockerfile: Dockerfile
+    container_name: realmworkbench-studio
+    ports:
+      - "${STUDIO_PORT:-3010}:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - GNO_RUNNER_URL=http://runner:8080
+      - NEXT_PUBLIC_ONYX_RPC=${NEXT_PUBLIC_ONYX_RPC:-https://rpc.onyx.testnets.gno.land:443}
+      - NEXT_PUBLIC_ONYX_GNOWEB=${NEXT_PUBLIC_ONYX_GNOWEB:-https://onyx.testnets.gno.land}
+      - NEXT_PUBLIC_ONYX_CHAIN_ID=${NEXT_PUBLIC_ONYX_CHAIN_ID:-onyx-1}
+      - NEXT_PUBLIC_REGISTRY_PATH=${NEXT_PUBLIC_REGISTRY_PATH:-gno.land/r/realmworkbench/registry}
+    depends_on:
+      runner:
+        condition: service_started
+    restart: unless-stopped
+
+  gnodev:
+    image: ghcr.io/gnolang/gno/gnodev:latest
+    container_name: realmworkbench-gnodev
+    profiles: ["local-chain"]
+    volumes:
+      - ./gno:/workspace/gno
+    ports:
+      - "26657:26657"
+      - "8888:8888"
+    command: ["gnodev", "local", "-paths", "/workspace/gno/p/blueprint,/workspace/gno/r/realmworkbench,/workspace/gno/r/demo_guestbook"]

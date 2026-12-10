@@ -1,0 +1,6 @@
+# Gno workspace configuration for local cross-package testing (`gno test ./...`)
+modules = [
+  "p/blueprint",
+  "r/realmworkbench",
+  "r/demo_guestbook",
+]
