@@ -1,7 +1,19 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { Activity, Code2, Database, Eye, Search } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  CheckCircle2,
+  ChevronDown,
+  Code2,
+  Database,
+  Eye,
+  Loader2,
+  Play,
+  Rocket,
+  Search,
+  Wrench,
+} from "lucide-react";
 import { useI18n } from "@/lib/i18n/context";
 import type { AgentMode } from "@/lib/agent/prompts";
 import type { PackageFile } from "@/lib/gno/staticCheck";
@@ -9,7 +21,12 @@ import type { RpcTraceEvent } from "@/lib/gno/rpc";
 import { STARTER_TEMPLATES } from "@/lib/gno/templates";
 import { connectAdenaWallet, isAdenaInstalled } from "@/lib/gno/adena";
 import { Header } from "@/components/Header";
-import { AgentChatPane, type ExtractedBundle } from "@/components/AgentChatPane";
+import { HeroHome } from "@/components/HeroHome";
+import {
+  AgentChatPane,
+  type ExtractedBundle,
+  type PendingPrompt,
+} from "@/components/AgentChatPane";
 import { EditorPane, type VerifyRunResult } from "@/components/EditorPane";
 import { PreviewPane } from "@/components/PreviewPane";
 import { InspectPane } from "@/components/InspectPane";
@@ -18,7 +35,8 @@ import { RegistryPane } from "@/components/RegistryPane";
 import { SettingsModal, type AISettings } from "@/components/SettingsModal";
 import { DeployModal } from "@/components/DeployModal";
 
-type ActiveTab = "editor" | "preview" | "inspect" | "tracer" | "registry";
+type ViewMode = "home" | "workspace";
+type ActiveTab = "preview" | "editor" | "inspect" | "tracer" | "registry";
 
 const SETTINGS_STORAGE_KEY = "realmworkbench_ai_settings";
 
@@ -32,11 +50,18 @@ export default function StudioPage() {
   const { t } = useI18n();
   const initialTemplate = STARTER_TEMPLATES[0];
 
+  const [viewMode, setViewMode] = useState<ViewMode>("home");
   const [mode, setMode] = useState<AgentMode>("build");
-  const [activeTab, setActiveTab] = useState<ActiveTab>("editor");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("preview");
+  const [devMenuOpen, setDevMenuOpen] = useState(false);
+
   const [modulePath, setModulePath] = useState<string>(initialTemplate.modulePath);
   const [files, setFiles] = useState<PackageFile[]>(initialTemplate.files);
   const [activeFileName, setActiveFileName] = useState<string>(initialTemplate.files[1].name);
+
+  const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
+  const [sessionNonce, setSessionNonce] = useState(0);
+  const [autoRenderKey, setAutoRenderKey] = useState(0);
 
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<VerifyRunResult | null>(null);
@@ -49,6 +74,8 @@ export default function StudioPage() {
   const [deployOpen, setDeployOpen] = useState(false);
   const [aiSettings, setAiSettings] = useState<AISettings>(DEFAULT_SETTINGS);
   const [traceEvents, setTraceEvents] = useState<RpcTraceEvent[]>([]);
+
+  const devMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     try {
@@ -66,6 +93,16 @@ export default function StudioPage() {
     }
   }, []);
 
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (devMenuRef.current && !devMenuRef.current.contains(e.target as Node)) {
+        setDevMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
   const handleSaveSettings = (next: AISettings) => {
     setAiSettings(next);
     try {
@@ -78,6 +115,37 @@ export default function StudioPage() {
   const pushTrace = useCallback((evt: RpcTraceEvent) => {
     setTraceEvents((prev) => [evt, ...prev].slice(0, 100));
   }, []);
+
+  const runVerifyForBundle = useCallback(
+    async (targetPath: string, targetFiles: PackageFile[]) => {
+      setVerifying(true);
+      try {
+        const res = await fetch("/api/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ modulePath: targetPath, files: targetFiles }),
+        });
+        const json = (await res.json()) as VerifyRunResult;
+        setVerifyResult(json);
+        pushTrace({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: new Date().toLocaleTimeString(),
+          kind: "runner",
+          method: json.mode === "gno-runner" ? "gno test -v ." : "static-guardrail",
+          target: targetPath,
+          status: json.passed ? "ok" : "error",
+          latencyMs: json.durationMs || 0,
+          summary:
+            json.mode === "gno-runner"
+              ? `${json.testsPassed} passed, ${json.testsFailed} failed`
+              : json.error || "Static check completed",
+        });
+      } finally {
+        setVerifying(false);
+      }
+    },
+    [pushTrace]
+  );
 
   const handleConnectWallet = async () => {
     if (!isAdenaInstalled()) {
@@ -96,6 +164,24 @@ export default function StudioPage() {
     }
   };
 
+  const handleStartPrompt = (promptText: string) => {
+    setViewMode("workspace");
+    setActiveTab("preview");
+    setPendingPrompt({ id: `${Date.now()}`, text: promptText });
+  };
+
+  const handleNewApp = () => {
+    setPendingPrompt(null);
+    setSessionNonce((n) => n + 1);
+    setVerifyResult(null);
+    setViewMode("home");
+  };
+
+  const handleOpenDevTools = () => {
+    setViewMode("workspace");
+    setActiveTab("inspect");
+  };
+
   const handleLoadTemplate = (slug: string) => {
     const tpl = STARTER_TEMPLATES.find((item) => item.slug === slug);
     if (!tpl) return;
@@ -104,62 +190,44 @@ export default function StudioPage() {
     const primary = tpl.files.find((f) => f.name.endsWith(".gno") && !f.name.endsWith("_test.gno"));
     setActiveFileName(primary?.name || tpl.files[0].name);
     setVerifyResult(null);
-    setActiveTab("editor");
+    setViewMode("workspace");
+    setActiveTab("preview");
+    setAutoRenderKey((k) => k + 1);
+    void runVerifyForBundle(tpl.modulePath, tpl.files);
   };
 
-  const handleApplyAgentFiles = (bundle: ExtractedBundle) => {
-    setModulePath(bundle.modulePath);
-    setFiles(bundle.files);
-    const primary = bundle.files.find(
-      (f) => f.name.endsWith(".gno") && !f.name.endsWith("_test.gno")
-    );
-    setActiveFileName(primary?.name || bundle.files[0].name);
-    setVerifyResult(null);
-    setActiveTab("editor");
-  };
+  const handleApplyAgentFiles = useCallback(
+    (bundle: ExtractedBundle, options?: { autoPreview?: boolean }) => {
+      setModulePath(bundle.modulePath);
+      setFiles(bundle.files);
+      const primary = bundle.files.find(
+        (f) => f.name.endsWith(".gno") && !f.name.endsWith("_test.gno")
+      );
+      setActiveFileName(primary?.name || bundle.files[0].name);
+      setVerifyResult(null);
+      setViewMode("workspace");
+      if (options?.autoPreview) {
+        setActiveTab("preview");
+        setAutoRenderKey((k) => k + 1);
+      } else {
+        setActiveTab("editor");
+      }
+      void runVerifyForBundle(bundle.modulePath, bundle.files);
+    },
+    [runVerifyForBundle]
+  );
 
-  const handleRunVerify = async () => {
-    setVerifying(true);
-    try {
-      const res = await fetch("/api/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ modulePath, files }),
-      });
-      const json = (await res.json()) as VerifyRunResult;
-      setVerifyResult(json);
-      pushTrace({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        timestamp: new Date().toLocaleTimeString(),
-        kind: "runner",
-        method: json.mode === "gno-runner" ? "gno test -v ." : "static-guardrail",
-        target: modulePath,
-        status: json.passed ? "ok" : "error",
-        latencyMs: json.durationMs || 0,
-        summary:
-          json.mode === "gno-runner"
-            ? `${json.testsPassed} passed, ${json.testsFailed} failed`
-            : json.error || "Static check completed",
-      });
-    } finally {
-      setVerifying(false);
-    }
-  };
-
-  const tabItems: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
-    { id: "editor", label: t.tabs.editor, icon: <Code2 className="h-3.5 w-3.5" /> },
-    { id: "preview", label: t.tabs.preview, icon: <Eye className="h-3.5 w-3.5" /> },
-    { id: "inspect", label: t.tabs.inspect, icon: <Search className="h-3.5 w-3.5" /> },
-    { id: "tracer", label: `${t.tabs.tracer} (${traceEvents.length})`, icon: <Activity className="h-3.5 w-3.5" /> },
-    { id: "registry", label: t.tabs.registry, icon: <Database className="h-3.5 w-3.5" /> },
-  ];
+  const isDevTab = activeTab === "inspect" || activeTab === "tracer" || activeTab === "registry";
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#070b14] text-slate-200">
       <Header
+        isWorkspace={viewMode === "workspace"}
         walletAddress={walletAddress}
         connectingWallet={connectingWallet}
         hasByok={Boolean(aiSettings.apiKey.trim())}
+        onNewApp={handleNewApp}
+        onOpenDevTools={handleOpenDevTools}
         onConnectWallet={handleConnectWallet}
         onDisconnectWallet={() => setWalletAddress(null)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -178,91 +246,239 @@ export default function StudioPage() {
         </div>
       )}
 
-      <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)]">
-        {/* Left: AI Architect */}
-        <section className="min-h-0 overflow-hidden">
-          <AgentChatPane
-            mode={mode}
-            onModeChange={setMode}
-            modulePath={modulePath}
-            files={files}
-            aiSettings={aiSettings}
-            onApplyFiles={handleApplyAgentFiles}
-          />
-        </section>
+      {viewMode === "home" ? (
+        <HeroHome
+          mode={mode}
+          onModeChange={setMode}
+          onStartPrompt={handleStartPrompt}
+          onOpenExplore={handleOpenDevTools}
+        />
+      ) : (
+        <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[370px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]">
+          {/* Left: AI Builder Chat */}
+          <section className="min-h-0 overflow-hidden">
+            <AgentChatPane
+              mode={mode}
+              onModeChange={setMode}
+              modulePath={modulePath}
+              files={files}
+              aiSettings={aiSettings}
+              pendingPrompt={pendingPrompt}
+              sessionNonce={sessionNonce}
+              onApplyFiles={handleApplyAgentFiles}
+            />
+          </section>
 
-        {/* Right: Multi-tab Workbench */}
-        <section className="flex min-h-0 flex-col overflow-hidden">
-          <nav className="flex items-center gap-1 overflow-x-auto border-b border-slate-800 bg-[#0b1120] px-3 pt-2">
-            {tabItems.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
+          {/* Right: Clean Preview / Code + Compact Dev Tools Menu */}
+          <section className="flex min-h-0 flex-col overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0b1120] px-3 py-2">
+              <div className="flex items-center gap-2">
+                {/* Primary 2-tab Segmented Control */}
+                <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("preview")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
+                      activeTab === "preview"
+                        ? "bg-sky-500/20 text-sky-300"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>{t.tabs.preview}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("editor")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
+                      activeTab === "editor"
+                        ? "bg-sky-500/20 text-sky-300"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Code2 className="h-3.5 w-3.5" />
+                    <span>{t.tabs.editor}</span>
+                  </button>
+                </div>
+
+                {/* Compact Dev Tools Dropdown */}
+                <div ref={devMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setDevMenuOpen((o) => !o)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                      isDevTab
+                        ? "border-sky-500/50 bg-sky-500/15 text-sky-300"
+                        : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                    }`}
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    <span>{t.tabs.devTools}</span>
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+
+                  {devMenuOpen && (
+                    <div className="absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-slate-800 bg-[#0b1120] p-1.5 shadow-xl">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("inspect");
+                          setDevMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                          activeTab === "inspect"
+                            ? "bg-sky-500/15 text-sky-300"
+                            : "text-slate-300 hover:bg-slate-800"
+                        }`}
+                      >
+                        <Search className="h-3.5 w-3.5" />
+                        <span>{t.tabs.inspect}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("tracer");
+                          setDevMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                          activeTab === "tracer"
+                            ? "bg-sky-500/15 text-sky-300"
+                            : "text-slate-300 hover:bg-slate-800"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Activity className="h-3.5 w-3.5" />
+                          <span>{t.tabs.tracer}</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {traceEvents.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("registry");
+                          setDevMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                          activeTab === "registry"
+                            ? "bg-sky-500/15 text-sky-300"
+                            : "text-slate-300 hover:bg-slate-800"
+                        }`}
+                      >
+                        <Database className="h-3.5 w-3.5" />
+                        <span>{t.tabs.registry}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Status Badge + Verify + Launch App */}
+              <div className="flex items-center gap-2">
+                {verifying ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>{t.workspace.verifyingBadge}</span>
+                  </span>
+                ) : verifyResult ? (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                      verifyResult.passed
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>
+                      {verifyResult.passed
+                        ? `${t.workspace.verifiedCount}${
+                            verifyResult.mode === "gno-runner"
+                              ? ` · ${verifyResult.testsPassed}`
+                              : ""
+                          }`
+                        : t.editor.runnerFailBadge}
+                    </span>
+                  </span>
+                ) : null}
+
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-medium transition ${
-                    active
-                      ? "border-sky-400 bg-[#070b14] text-sky-300"
-                      : "border-transparent text-slate-400 hover:text-slate-200"
-                  }`}
+                  disabled={verifying}
+                  onClick={() => void runVerifyForBundle(modulePath, files)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
                 >
-                  {tab.icon}
-                  <span>{tab.label}</span>
+                  <Play className="h-3 w-3 text-sky-400" />
+                  <span>{t.workspace.verifyButton}</span>
                 </button>
-              );
-            })}
-          </nav>
 
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {activeTab === "editor" && (
-              <EditorPane
-                modulePath={modulePath}
-                files={files}
-                activeFileName={activeFileName}
-                verifying={verifying}
-                verifyResult={verifyResult}
-                onChangeModulePath={setModulePath}
-                onSelectFile={setActiveFileName}
-                onUpdateFileBody={(name, body) =>
-                  setFiles((prev) => prev.map((f) => (f.name === name ? { ...f, body } : f)))
-                }
-                onAddFile={(name) => {
-                  setFiles((prev) => [...prev, { name, body: `package main\n` }]);
-                  setActiveFileName(name);
-                }}
-                onDeleteFile={(name) => {
-                  setFiles((prev) => prev.filter((f) => f.name !== name));
-                  if (activeFileName === name) {
-                    setActiveFileName(files[0].name);
+                <button
+                  type="button"
+                  onClick={() => setDeployOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+                >
+                  <Rocket className="h-3.5 w-3.5" />
+                  <span>{t.workspace.launchApp}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {activeTab === "preview" && (
+                <PreviewPane
+                  modulePath={modulePath}
+                  files={files}
+                  autoRenderKey={autoRenderKey}
+                />
+              )}
+
+              {activeTab === "editor" && (
+                <EditorPane
+                  modulePath={modulePath}
+                  files={files}
+                  activeFileName={activeFileName}
+                  verifying={verifying}
+                  verifyResult={verifyResult}
+                  onChangeModulePath={setModulePath}
+                  onSelectFile={setActiveFileName}
+                  onUpdateFileBody={(name, body) =>
+                    setFiles((prev) => prev.map((f) => (f.name === name ? { ...f, body } : f)))
                   }
-                }}
-                onLoadTemplate={handleLoadTemplate}
-                onRunVerify={handleRunVerify}
-                onOpenDeploy={() => setDeployOpen(true)}
-              />
-            )}
+                  onAddFile={(name) => {
+                    setFiles((prev) => [...prev, { name, body: `package main\n` }]);
+                    setActiveFileName(name);
+                  }}
+                  onDeleteFile={(name) => {
+                    setFiles((prev) => prev.filter((f) => f.name !== name));
+                    if (activeFileName === name) {
+                      setActiveFileName(files[0].name);
+                    }
+                  }}
+                  onLoadTemplate={handleLoadTemplate}
+                  onRunVerify={() => void runVerifyForBundle(modulePath, files)}
+                  onOpenDeploy={() => setDeployOpen(true)}
+                />
+              )}
 
-            {activeTab === "preview" && <PreviewPane modulePath={modulePath} files={files} />}
+              {activeTab === "inspect" && (
+                <InspectPane
+                  walletAddress={walletAddress}
+                  onTrace={pushTrace}
+                  onConnectWallet={handleConnectWallet}
+                />
+              )}
 
-            {activeTab === "inspect" && (
-              <InspectPane
-                walletAddress={walletAddress}
-                onTrace={pushTrace}
-                onConnectWallet={handleConnectWallet}
-              />
-            )}
+              {activeTab === "tracer" && (
+                <RpcTracerPane events={traceEvents} onClear={() => setTraceEvents([])} />
+              )}
 
-            {activeTab === "tracer" && (
-              <RpcTracerPane events={traceEvents} onClear={() => setTraceEvents([])} />
-            )}
-
-            {activeTab === "registry" && (
-              <RegistryPane onLoadTemplate={handleLoadTemplate} onTrace={pushTrace} />
-            )}
-          </div>
-        </section>
-      </main>
+              {activeTab === "registry" && (
+                <RegistryPane onLoadTemplate={handleLoadTemplate} onTrace={pushTrace} />
+              )}
+            </div>
+          </section>
+        </main>
+      )}
 
       <SettingsModal
         open={settingsOpen}

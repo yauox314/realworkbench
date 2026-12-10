@@ -14,6 +14,25 @@ export interface Dictionary {
     disconnect: string;
     noAdenaTitle: string;
     languageLabel: string;
+    newApp: string;
+    openDevTools: string;
+  };
+  home: {
+    badge: string;
+    headline: string;
+    subheadline: string;
+    inputPlaceholder: string;
+    buildButton: string;
+    orTryStarter: string;
+    openExample: string;
+    examples: {
+      id: string;
+      kind: "prompt" | "template" | "inspect";
+      title: string;
+      description: string;
+      prompt?: string;
+      templateSlug?: string;
+    }[];
   };
   agent: {
     title: string;
@@ -34,16 +53,24 @@ export interface Dictionary {
     filesApplied: string;
     toolRunning: string;
     toolDone: string;
+    toolLabels: Record<string, string>;
     demoNotice: string;
     byokActive: string;
     errorPrefix: string;
   };
   tabs: {
-    editor: string;
     preview: string;
+    editor: string;
     inspect: string;
     tracer: string;
     registry: string;
+    devTools: string;
+  };
+  workspace: {
+    verifiedCount: string;
+    verifyingBadge: string;
+    launchApp: string;
+    verifyButton: string;
   };
   editor: {
     filesHeader: string;
@@ -66,6 +93,7 @@ export interface Dictionary {
   preview: {
     title: string;
     subpathLabel: string;
+    subpathToggle: string;
     renderButton: string;
     rendering: string;
     emptyHint: string;
