@@ -1,8 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { AlertTriangle, CheckCircle2, Loader2, Search, Send } from "lucide-react";
 import { useI18n } from "@/lib/i18n/context";
 import {
@@ -12,6 +10,7 @@ import {
   type RpcTraceEvent,
 } from "@/lib/gno/rpc";
 import { callRealmFuncViaAdena } from "@/lib/gno/adena";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 
 interface InspectPaneProps {
   walletAddress: string | null;
@@ -230,11 +229,9 @@ export function InspectPane({ walletAddress, onTrace, onConnectWallet }: Inspect
             <div className="border-b border-slate-800 pb-2 text-xs font-semibold text-white">
               {t.inspect.renderTabTitle}
             </div>
-            <div className="mt-2 flex-1 overflow-y-auto prose prose-invert prose-sm max-w-none prose-a:text-sky-400">
+            <div className="mt-2 flex-1 overflow-y-auto">
               {inspection.renderMarkdown ? (
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {inspection.renderMarkdown}
-                </ReactMarkdown>
+                <MarkdownRenderer content={inspection.renderMarkdown} />
               ) : (
                 <p className="text-xs text-slate-500">No Render() output returned.</p>
               )}

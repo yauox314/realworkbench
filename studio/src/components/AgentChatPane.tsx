@@ -2,8 +2,6 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   Bot,
   CheckCircle2,
@@ -18,6 +16,7 @@ import { useI18n } from "@/lib/i18n/context";
 import type { AgentMode } from "@/lib/agent/prompts";
 import type { PackageFile } from "@/lib/gno/staticCheck";
 import type { AISettings } from "./SettingsModal";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 
 export interface ExtractedBundle {
   modulePath: string;
@@ -295,11 +294,7 @@ export function AgentChatPane({
                 </div>
               )}
 
-              {displayText && (
-                <div className="prose prose-invert prose-xs max-w-none prose-pre:bg-slate-950 prose-code:text-emerald-300">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayText}</ReactMarkdown>
-                </div>
-              )}
+              {displayText && <MarkdownRenderer content={displayText} compact />}
 
               {bundle && (
                 <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">

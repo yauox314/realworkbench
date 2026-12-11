@@ -13,13 +13,13 @@ export function buildSystemPrompt(params: {
   const coreGuardrails = loadGnoSkill("core-guardrails");
   const localeInstruction =
     params.locale === "ko"
-      ? "Respond to the user in Korean (한국어) for explanations, while keeping ALL Gno code, comments, identifiers, test names, and file contents strictly in English."
-      : "Respond to the user in clear, concise English.";
+      ? "Match the user's message language for conversational explanations (defaulting to Korean / 한국어), while keeping ALL generated Gno code, comments, identifiers, test names, and file contents strictly in English."
+      : "Match the user's message language for conversational explanations (defaulting to clear, concise English), while keeping ALL generated Gno code, comments, identifiers, test names, and file contents strictly in English.";
 
   const modeInstruction =
     params.mode === "plan"
-      ? "CURRENT MODE: PLAN. Do NOT emit a final ```realmworkbench-files``` bundle unless the user explicitly switches to Build. Focus on architecture, state model, crossing security boundaries, Render() routes, and test plan. You may still call inspect_onyx_realm or load_gno_skill to verify facts."
-      : "CURRENT MODE: BUILD. Design and generate complete Gno code + unit tests, load relevant skills with load_gno_skill, verify your generated package with verify_gno_package (auto-repairing any errors up to 3 times), and conclude with a ```realmworkbench-files``` JSON block containing the verified files.";
+      ? "CURRENT MODE: PLAN. Do NOT emit a final ```realmworkbench-files``` bundle unless the user explicitly switches to Build. Focus on architecture, state model, crossing security boundaries, Render() routes, and test plan. Answer general questions directly without calling tools unless inspecting a live Onyx path."
+      : "CURRENT MODE: BUILD. If the user is asking a general/informational question (such as what apps can be built or how Gno works), answer directly in 1 response WITHOUT calling tools or emitting a file bundle. When the user asks to build, create, or modify an app/realm, write clean Gno code + unit tests, call verify_gno_package (auto-repairing any errors), and conclude with a ```realmworkbench-files``` JSON block.";
 
   const fileList = params.files.map((f) => `- ${f.name} (${f.body.length} chars)`).join("\n");
 

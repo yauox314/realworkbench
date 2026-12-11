@@ -151,6 +151,13 @@ export interface Dictionary {
     settingsDesc: string;
     providerLabel: string;
     modelLabel: string;
+    autoModelOption: string;
+    refreshModels: string;
+    loadingModels: string;
+    liveModelsBadge: string;
+    fallbackModelsBadge: string;
+    customModelLabel: string;
+    customModelPlaceholder: string;
     apiKeyLabel: string;
     apiKeyPlaceholder: string;
     apiKeyHint: string;

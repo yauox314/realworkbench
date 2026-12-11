@@ -42,7 +42,7 @@ const SETTINGS_STORAGE_KEY = "realmworkbench_ai_settings";
 
 const DEFAULT_SETTINGS: AISettings = {
   provider: "google",
-  model: "gemini-2.5-flash",
+  model: "auto",
   apiKey: "",
 };
 
@@ -82,9 +82,16 @@ export default function StudioPage() {
       const saved = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<AISettings>;
+        const rawModel = parsed.model || "auto";
+        const migratedModel =
+          rawModel === "gemini-2.5-flash" ||
+          rawModel === "gemini-2.5-pro" ||
+          rawModel === "gemini-2.5-flash-lite"
+            ? "auto"
+            : rawModel;
         setAiSettings({
           provider: parsed.provider || "google",
-          model: parsed.model || "gemini-2.5-flash",
+          model: migratedModel,
           apiKey: parsed.apiKey || "",
         });
       }

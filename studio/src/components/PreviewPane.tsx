@@ -1,11 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Eye, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "@/lib/i18n/context";
 import type { PackageFile } from "@/lib/gno/staticCheck";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 
 interface PreviewPaneProps {
   modulePath: string;
@@ -100,9 +99,7 @@ export function PreviewPane({ modulePath, files, autoRenderKey }: PreviewPanePro
 
       <div className="flex-1 overflow-y-auto rounded-2xl border border-slate-800/90 bg-[#0b1120] p-6 shadow-inner">
         {markdown ? (
-          <div className="prose prose-invert prose-sm max-w-none prose-headings:text-white prose-a:text-sky-400 prose-code:text-emerald-300 prose-table:border-collapse prose-th:border prose-th:border-slate-700 prose-th:px-3 prose-th:py-1.5 prose-td:border prose-td:border-slate-800 prose-td:px-3 prose-td:py-1.5">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
-          </div>
+          <MarkdownRenderer content={markdown} />
         ) : (
           <div className="flex h-full items-center justify-center text-center text-xs text-slate-500">
             {rendering ? t.preview.rendering : t.preview.emptyHint}

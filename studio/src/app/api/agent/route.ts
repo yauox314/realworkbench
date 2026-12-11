@@ -5,6 +5,11 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
 import { buildSystemPrompt, type AgentMode } from "@/lib/agent/prompts";
+import {
+  createGeminiThoughtSignatureFetch,
+  createJsonModelFailoverFetch,
+} from "@/lib/agent/geminiFetch";
+import { resolveModelCandidates, type AIProvider } from "@/lib/agent/modelDiscovery";
 import { loadGnoSkill, type SkillTopic } from "@/lib/agent/skills";
 import { checkDemoRateLimit } from "@/lib/agent/rateLimit";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
@@ -16,33 +21,47 @@ const ONYX_RPC = (process.env.NEXT_PUBLIC_ONYX_RPC || "https://rpc.onyx.testnets
   ""
 );
 
-function selectModel(provider: string, modelId: string, byokKey?: string) {
+function getEffectiveApiKey(provider: AIProvider, byokKey?: string): string {
+  if (byokKey) return byokKey;
+  if (provider === "anthropic") return (process.env.ANTHROPIC_API_KEY || "").trim();
+  if (provider === "openai") return (process.env.OPENAI_API_KEY || "").trim();
+  return (process.env.GEMINI_API_KEY || "").trim();
+}
+
+async function selectModel(provider: AIProvider, requestedModel: string, byokKey?: string) {
+  const apiKey = getEffectiveApiKey(provider, byokKey);
+  if (!apiKey) {
+    const label =
+      provider === "anthropic" ? "Anthropic" : provider === "openai" ? "OpenAI" : "GEMINI_API_KEY";
+    throw new Error(
+      `Missing ${label} API key. Open 'AI Settings' in the top bar to paste your own key (BYOK).`
+    );
+  }
+
+  const candidates = await resolveModelCandidates(provider, requestedModel, apiKey);
+  const primaryModel = candidates[0];
+
   if (provider === "anthropic") {
-    const apiKey = byokKey || process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) {
-      throw new Error("Missing Anthropic API key. Provide a key in Settings or switch to Gemini.");
-    }
-    const anthropic = createAnthropic({ apiKey });
-    return anthropic(modelId || "claude-sonnet-4-20250514");
+    const anthropic = createAnthropic({
+      apiKey,
+      fetch: createJsonModelFailoverFetch("anthropic", candidates),
+    });
+    return { model: anthropic(primaryModel), resolvedModel: primaryModel };
   }
 
   if (provider === "openai") {
-    const apiKey = byokKey || process.env.OPENAI_API_KEY;
-    if (!apiKey) {
-      throw new Error("Missing OpenAI API key. Provide a key in Settings or switch to Gemini.");
-    }
-    const openai = createOpenAI({ apiKey });
-    return openai(modelId || "gpt-4.1-mini");
+    const openai = createOpenAI({
+      apiKey,
+      fetch: createJsonModelFailoverFetch("openai", candidates),
+    });
+    return { model: openai(primaryModel), resolvedModel: primaryModel };
   }
 
-  const apiKey = byokKey || process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      "Missing GEMINI_API_KEY on server. Open 'Model & API Key' in the top bar to paste your own key (BYOK)."
-    );
-  }
-  const google = createGoogleGenerativeAI({ apiKey });
-  return google(modelId || process.env.DEFAULT_AI_MODEL || "gemini-2.5-flash");
+  const google = createGoogleGenerativeAI({
+    apiKey,
+    fetch: createGeminiThoughtSignatureFetch(candidates),
+  });
+  return { model: google(primaryModel), resolvedModel: primaryModel };
 }
 
 async function queryOnyxDirect(abciPath: string, data: string): Promise<string> {
@@ -98,14 +117,17 @@ export async function POST(req: NextRequest) {
         : "gno.land/r/demo/workbench_app";
     const workspaceFiles: PackageFile[] = Array.isArray(body.files) ? body.files : [];
 
-    const provider: string =
+    const rawProvider =
       typeof body.provider === "string" && body.provider
         ? body.provider
         : process.env.DEFAULT_AI_PROVIDER || "google";
-    const modelId: string =
+    const provider: AIProvider =
+      rawProvider === "anthropic" || rawProvider === "openai" ? rawProvider : "google";
+
+    const requestedModel: string =
       typeof body.model === "string" && body.model
         ? body.model
-        : process.env.DEFAULT_AI_MODEL || "gemini-2.5-flash";
+        : process.env.DEFAULT_AI_MODEL || "auto";
 
     const byokKey = req.headers.get("x-byok-key")?.trim() || undefined;
     if (!byokKey) {
@@ -119,14 +141,14 @@ export async function POST(req: NextRequest) {
         return new Response(
           JSON.stringify({
             error:
-              "Daily Demo Mode limit reached. Open 'Model & API Key' in the header to supply your own Gemini, Claude, or OpenAI key.",
+              "Daily Demo Mode limit reached. Open 'AI Settings' in the header to supply your own Gemini, Claude, or OpenAI key.",
           }),
           { status: 429, headers: { "Content-Type": "application/json" } }
         );
       }
     }
 
-    const model = selectModel(provider, modelId, byokKey);
+    const { model, resolvedModel } = await selectModel(provider, requestedModel, byokKey);
     const system = buildSystemPrompt({
       mode,
       locale,
@@ -138,7 +160,8 @@ export async function POST(req: NextRequest) {
       model,
       system,
       messages,
-      maxSteps: 8,
+      maxRetries: 1,
+      maxSteps: 6,
       tools: {
         load_gno_skill: tool({
           description:
@@ -274,7 +297,15 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return result.toDataStreamResponse();
+    return result.toDataStreamResponse({
+      headers: {
+        "X-Resolved-Model": resolvedModel,
+      },
+      getErrorMessage: (err) => {
+        console.error("[agent stream error]", err);
+        return err instanceof Error ? err.message : String(err);
+      },
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Agent request failed";
     return new Response(JSON.stringify({ error: message }), {
