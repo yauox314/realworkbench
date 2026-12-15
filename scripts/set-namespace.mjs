@@ -41,9 +41,13 @@ const filesToUpdate = [
   "gno/r/demo_guestbook/guestbook.gno",
   "gno/r/demo_guestbook/guestbook_test.gno",
   ".env.example",
+  "docker-compose.yml",
+  "studio/src/components/RegistryPane.tsx",
+  "studio/src/components/DeployModal.tsx",
 ];
 
 const pattern = /(gno\.land\/[pr]\/)([a-z0-9_]+)(\/(?:blueprint|registry|demo_guestbook))/g;
+const relativeRenderPattern = /(\/r\/)([a-z0-9_]+)(\/registry)/g;
 
 let updatedCount = 0;
 
@@ -55,7 +59,9 @@ for (const relPath of filesToUpdate) {
   }
 
   const original = fs.readFileSync(fullPath, "utf8");
-  const updated = original.replace(pattern, `$1${targetNamespace}$3`);
+  const updated = original
+    .replace(pattern, `$1${targetNamespace}$3`)
+    .replace(relativeRenderPattern, `$1${targetNamespace}$3`);
 
   if (updated !== original) {
     fs.writeFileSync(fullPath, updated, "utf8");

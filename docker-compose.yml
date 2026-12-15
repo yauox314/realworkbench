@@ -36,7 +36,7 @@ services:
       - NEXT_PUBLIC_ONYX_RPC=${NEXT_PUBLIC_ONYX_RPC:-https://rpc.onyx.testnets.gno.land:443}
       - NEXT_PUBLIC_ONYX_GNOWEB=${NEXT_PUBLIC_ONYX_GNOWEB:-https://onyx.testnets.gno.land}
       - NEXT_PUBLIC_ONYX_CHAIN_ID=${NEXT_PUBLIC_ONYX_CHAIN_ID:-onyx-1}
-      - NEXT_PUBLIC_REGISTRY_PATH=${NEXT_PUBLIC_REGISTRY_PATH:-gno.land/r/realmworkbench/registry}
+      - NEXT_PUBLIC_REGISTRY_PATH=${NEXT_PUBLIC_REGISTRY_PATH:-gno.land/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/registry}
     depends_on:
       runner:
         condition: service_started

@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gno.land/p/realmworkbench/blueprint"
+	"gno.land/p/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/blueprint"
 )
 
 // Render serves the gnoweb Markdown + SVG UI for RealmWorkbench Registry.
@@ -25,7 +25,7 @@ func Render(path string) string {
 		}
 		return renderReceiptDetail(id)
 	}
-	return "# Route Not Found\n\nReturn to [Registry Home](/r/realmworkbench/registry)."
+	return "# Route Not Found\n\nReturn to [Registry Home](/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/registry)."
 }
 
 func renderHome() string {
@@ -128,7 +128,7 @@ func renderBlueprintDetail(slug string) string {
 	sb.WriteString("`\n\n")
 	sb.WriteString("## Summary\n\n")
 	sb.WriteString(bp.Summary)
-	sb.WriteString("\n\n[Record Deployment Using This Blueprint](?help&__func=RecordDeployment) · [Back to Registry](/r/realmworkbench/registry)\n")
+	sb.WriteString("\n\n[Record Deployment Using This Blueprint](?help&__func=RecordDeployment) · [Back to Registry](/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/registry)\n")
 	return sb.String()
 }
 
@@ -159,6 +159,6 @@ func renderReceiptDetail(id int) string {
 	sb.WriteString("- **Block Height:** ")
 	sb.WriteString(strconv.FormatInt(rc.BlockHeight, 10))
 	sb.WriteString("\n\n")
-	sb.WriteString("[Update Status](?help&__func=UpdateReceiptStatus) · [Back to Registry](/r/realmworkbench/registry)\n")
+	sb.WriteString("[Update Status](?help&__func=UpdateReceiptStatus) · [Back to Registry](/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/registry)\n")
 	return sb.String()
 }

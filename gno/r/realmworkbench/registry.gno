@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gno.land/p/realmworkbench/blueprint"
+	"gno.land/p/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/blueprint"
 )
 
 var (
@@ -33,7 +33,7 @@ func seedStarterBlueprints() {
 			Title:       "Guestbook Starter",
 			Category:    "Social",
 			Summary:     "Signed guestbook realm demonstrating crossing caller auth, ordered feed, and gnoweb Render() UI.",
-			PkgPath:     "gno.land/r/realmworkbench/demo_guestbook",
+			PkgPath:     "gno.land/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/demo_guestbook",
 			Author:      seedAddr,
 			CreatedAt:   0,
 			UsageCount:  1,

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Database, Loader2, RefreshCw } from "lucide-react";
+import { Database, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useI18n } from "@/lib/i18n/context";
 import { queryOnyxAbci, type RpcTraceEvent } from "@/lib/gno/rpc";
 import { STARTER_TEMPLATES } from "@/lib/gno/templates";
@@ -40,8 +40,13 @@ interface RegistryPaneProps {
   onTrace: (evt: RpcTraceEvent) => void;
 }
 
+const ONYX_GNOWEB = (process.env.NEXT_PUBLIC_ONYX_GNOWEB || "https://onyx.testnets.gno.land").replace(
+  /\/$/,
+  ""
+);
+
 const REGISTRY_PATH =
-  process.env.NEXT_PUBLIC_REGISTRY_PATH || "gno.land/r/realmworkbench/registry";
+  process.env.NEXT_PUBLIC_REGISTRY_PATH || "gno.land/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/registry";
 
 const FALLBACK_SNAPSHOT: RegistrySnapshot = {
   totalBlueprints: STARTER_TEMPLATES.length,
@@ -65,15 +70,17 @@ export function RegistryPane({ onLoadTemplate, onTrace }: RegistryPaneProps) {
   const [isLive, setIsLive] = useState(false);
   const [snapshot, setSnapshot] = useState<RegistrySnapshot>(FALLBACK_SNAPSHOT);
 
+  const registryGnowebUrl = `${ONYX_GNOWEB}/${REGISTRY_PATH.replace(/^gno\.land\//, "")}`;
+
   const fetchRegistry = async () => {
     setLoading(true);
     try {
-      const res = await queryOnyxAbci("vm/qeval", `${REGISTRY_PATH}.StatsJSON()`, onTrace);
-      if (res.ok && res.decodedText.includes("{")) {
-        const start = res.decodedText.indexOf("{");
-        const end = res.decodedText.lastIndexOf("}");
+      const statsRes = await queryOnyxAbci("vm/qeval", `${REGISTRY_PATH}.StatsJSON()`, onTrace);
+      if (statsRes.ok && statsRes.decodedText.includes("{")) {
+        const start = statsRes.decodedText.indexOf("{");
+        const end = statsRes.decodedText.lastIndexOf("}");
         if (start >= 0 && end > start) {
-          const rawJson = res.decodedText.slice(start, end + 1).replace(/\\"/g, "\"");
+          const rawJson = statsRes.decodedText.slice(start, end + 1).replace(/\\"/g, "\"");
           const parsed = JSON.parse(rawJson) as RegistrySnapshot;
           if (Array.isArray(parsed.blueprints)) {
             setSnapshot(parsed);
@@ -117,19 +124,31 @@ export function RegistryPane({ onLoadTemplate, onTrace }: RegistryPaneProps) {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          onClick={fetchRegistry}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
-        >
-          {loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <RefreshCw className="h-3.5 w-3.5" />
-          )}
-          <span>{loading ? t.registry.loading : t.registry.refresh}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <a
+            href={registryGnowebUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-slate-800"
+          >
+            <span>Open on Onyx</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={fetchRegistry}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+          >
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            <span>{loading ? t.registry.loading : t.registry.refresh}</span>
+          </button>
+        </div>
       </div>
 
       {/* Telemetry Cards */}

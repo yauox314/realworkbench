@@ -33,8 +33,8 @@ func TestValidateSlug(t *testing.T) {
 
 func TestValidatePkgPath(t *testing.T) {
 	valid := []string{
-		"gno.land/r/realmworkbench/registry",
-		"gno.land/p/realmworkbench/blueprint",
+		"gno.land/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/registry",
+		"gno.land/p/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/blueprint",
 		"gno.land/r/demo_user/guestbook",
 	}
 	for _, p := range valid {

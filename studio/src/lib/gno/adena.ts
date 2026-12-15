@@ -61,7 +61,19 @@ export async function deployPackageViaAdena(params: {
     throw new Error("Adena Wallet extension is not installed.");
   }
 
-  const pkgName = params.modulePath.split("/").pop() || "realm";
+  const deployableFiles = params.files
+    .filter((f) => !f.name.endsWith("_test.gno") && !f.name.endsWith("_filetest.gno"))
+    .slice()
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const declaredPkg = deployableFiles
+    .filter((f) => f.name.endsWith(".gno"))
+    .map((f) => f.body.match(/^\s*package\s+([a-z][a-z0-9_]*)/m)?.[1])
+    .find(Boolean);
+  const pkgName = declaredPkg || params.modulePath.split("/").pop() || "realm";
+  const maxDeposit =
+    params.depositUgnot && Number(params.depositUgnot) > 0
+      ? `${params.depositUgnot.trim()}ugnot`
+      : "";
   const started = performance.now();
 
   const res = await window.adena.DoContract({
@@ -70,16 +82,17 @@ export async function deployPackageViaAdena(params: {
         type: "/vm.m_addpkg",
         value: {
           creator: params.creator,
-          deposit: params.depositUgnot ? `${params.depositUgnot}ugnot` : "1ugnot",
           package: {
             name: pkgName,
             path: params.modulePath,
-            files: params.files.map((f) => ({ name: f.name, body: f.body })),
+            files: deployableFiles.map((f) => ({ name: f.name, body: f.body })),
           },
+          send: "",
+          max_deposit: maxDeposit,
         },
       },
     ],
-    gasFee: 1,
+    gasFee: 1_000_000,
     gasWanted: 15_000_000,
     memo: "Deployed via RealmWorkbench",
   });
@@ -135,7 +148,7 @@ export async function callRealmFuncViaAdena(params: {
         },
       },
     ],
-    gasFee: 1,
+    gasFee: 1_000_000,
     gasWanted: 5_000_000,
     memo: `RealmWorkbench call ${params.funcName}`,
   });

@@ -25,7 +25,7 @@ const ONYX_GNOWEB = (process.env.NEXT_PUBLIC_ONYX_GNOWEB || "https://onyx.testne
   ""
 );
 const REGISTRY_PATH =
-  process.env.NEXT_PUBLIC_REGISTRY_PATH || "gno.land/r/realmworkbench/registry";
+  process.env.NEXT_PUBLIC_REGISTRY_PATH || "gno.land/r/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/registry";
 
 export function DeployModal({
   open,
@@ -41,7 +41,7 @@ export function DeployModal({
 }: DeployModalProps) {
   const { t } = useI18n();
   const [targetPath, setTargetPath] = useState(modulePath);
-  const [depositUgnot, setDepositUgnot] = useState("2000000");
+  const [depositUgnot, setDepositUgnot] = useState("5000000");
   const [deploying, setDeploying] = useState(false);
   const [checkingInert, setCheckingInert] = useState(false);
   const [txHash, setTxHash] = useState<string | null>(null);

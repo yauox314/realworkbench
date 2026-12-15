@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gno.land/p/realmworkbench/blueprint"
+	"gno.land/p/g1j46hhu72j644zqayhw4g7gz3g72afnm78ts8ku/blueprint"
 )
 
 // Entry represents a single signed message on the demo guestbook realm.
