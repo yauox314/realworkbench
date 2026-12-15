@@ -16,6 +16,7 @@ export interface Dictionary {
     languageLabel: string;
     newApp: string;
     openDevTools: string;
+    projectsButton: string;
   };
   home: {
     badge: string;
@@ -57,6 +58,22 @@ export interface Dictionary {
     demoNotice: string;
     byokActive: string;
     errorPrefix: string;
+  };
+  projects: {
+    title: string;
+    empty: string;
+    newProject: string;
+    rename: string;
+    delete: string;
+    liveBadge: string;
+    messagesCount: string;
+    filesCount: string;
+  };
+  quota: {
+    guestTier: string;
+    walletTier: string;
+    byokTier: string;
+    unlimited: string;
   };
   tabs: {
     preview: string;

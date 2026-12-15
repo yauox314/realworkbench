@@ -11,15 +11,32 @@ import {
 } from "@/lib/agent/geminiFetch";
 import { resolveModelCandidates, type AIProvider } from "@/lib/agent/modelDiscovery";
 import { loadGnoSkill, type SkillTopic } from "@/lib/agent/skills";
-import { checkDemoRateLimit } from "@/lib/agent/rateLimit";
+import { checkTieredAgentQuota } from "@/lib/agent/rateLimit";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
 import type { Locale } from "@/lib/i18n/types";
 
 const RUNNER_URL = (process.env.GNO_RUNNER_URL || "http://localhost:8080").replace(/\/$/, "");
+const RUNNER_SECRET = (process.env.RUNNER_SHARED_SECRET || "").trim();
 const ONYX_RPC = (process.env.NEXT_PUBLIC_ONYX_RPC || "https://rpc.onyx.testnets.gno.land:443").replace(
   /\/$/,
   ""
 );
+
+function getRunnerHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (RUNNER_SECRET) {
+    headers["X-Runner-Secret"] = RUNNER_SECRET;
+  }
+  return headers;
+}
+
+function getClientIp(req: NextRequest): string {
+  return (
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("x-real-ip") ||
+    "local"
+  );
+}
 
 function getEffectiveApiKey(provider: AIProvider, byokKey?: string): string {
   if (byokKey) return byokKey;
@@ -129,23 +146,58 @@ export async function POST(req: NextRequest) {
         ? body.model
         : process.env.DEFAULT_AI_MODEL || "auto";
 
+    if (messages.length > 30) {
+      return new Response(
+        JSON.stringify({ error: "Conversation exceeds 30 messages. Start a New App thread to continue." }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const latestMsg = messages[messages.length - 1];
+    const latestContent =
+      typeof latestMsg?.content === "string" ? latestMsg.content : "";
+    if (latestContent.length > 6000) {
+      return new Response(
+        JSON.stringify({ error: "Prompt exceeds the 6,000-character limit." }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    if (workspaceFiles.length > 20) {
+      return new Response(
+        JSON.stringify({ error: "Workspace exceeds the 20-file limit." }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
     const byokKey = req.headers.get("x-byok-key")?.trim() || undefined;
-    if (!byokKey) {
-      const limit = Number(process.env.DEMO_DAILY_LIMIT_PER_IP || "15");
-      const ip =
-        req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-        req.headers.get("x-real-ip") ||
-        "local";
-      const rate = checkDemoRateLimit(ip, Number.isFinite(limit) && limit > 0 ? limit : 15);
-      if (!rate.allowed) {
-        return new Response(
-          JSON.stringify({
-            error:
-              "Daily Demo Mode limit reached. Open 'AI Settings' in the header to supply your own Gemini, Claude, or OpenAI key.",
-          }),
-          { status: 429, headers: { "Content-Type": "application/json" } }
-        );
-      }
+    const walletHeader = req.headers.get("x-wallet-address")?.trim() || undefined;
+    const ip = getClientIp(req);
+
+    const quota = checkTieredAgentQuota({
+      ip,
+      walletAddress: walletHeader,
+      hasByok: Boolean(byokKey),
+    });
+
+    if (!quota.allowed) {
+      const message =
+        quota.reason === "burst_cooldown"
+          ? `Please wait ${quota.retryAfterSeconds ?? 3}s before sending the next prompt.`
+          : quota.tier === "guest"
+          ? `Guest Demo limit reached (${quota.limit}/day). Connect your Adena Wallet for 20/day free, or add your own API key in AI Settings for unlimited use.`
+          : `Wallet Demo limit reached (${quota.limit}/day). Add your own Gemini, Claude, or OpenAI key in AI Settings for unlimited use.`;
+
+      return new Response(JSON.stringify({ error: message }), {
+        status: 429,
+        headers: {
+          "Content-Type": "application/json",
+          "Retry-After": String(quota.retryAfterSeconds || 4),
+          "X-Quota-Tier": quota.tier,
+          "X-Quota-Remaining": String(quota.remaining),
+          "X-Quota-Limit": String(quota.limit),
+        },
+      });
     }
 
     const { model, resolvedModel } = await selectModel(provider, requestedModel, byokKey);
@@ -225,7 +277,7 @@ export async function POST(req: NextRequest) {
               const timer = setTimeout(() => controller.abort(), 14000);
               const res = await fetch(`${RUNNER_URL}/verify`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: getRunnerHeaders(),
                 body: JSON.stringify({ modulePath: targetPath, files }),
                 signal: controller.signal,
                 cache: "no-store",
@@ -276,7 +328,7 @@ export async function POST(req: NextRequest) {
               const timer = setTimeout(() => controller.abort(), 14000);
               const res = await fetch(`${RUNNER_URL}/preview`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: getRunnerHeaders(),
                 body: JSON.stringify({ modulePath: targetPath, renderPath, files }),
                 signal: controller.signal,
                 cache: "no-store",
@@ -300,6 +352,9 @@ export async function POST(req: NextRequest) {
     return result.toDataStreamResponse({
       headers: {
         "X-Resolved-Model": resolvedModel,
+        "X-Quota-Tier": quota.tier,
+        "X-Quota-Remaining": String(quota.remaining),
+        "X-Quota-Limit": String(quota.limit),
       },
       getErrorMessage: (err) => {
         console.error("[agent stream error]", err);

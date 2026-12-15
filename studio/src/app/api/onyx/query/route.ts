@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkEndpointRateLimit } from "@/lib/agent/rateLimit";
 
 const DEFAULT_ONYX_RPC = process.env.NEXT_PUBLIC_ONYX_RPC || "https://rpc.onyx.testnets.gno.land:443";
 
@@ -17,6 +18,18 @@ function decodeBase64Utf8(b64: string | null | undefined): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip") ||
+      "local";
+    const rl = checkEndpointRateLimit("onyx_query", ip, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: "Too many Onyx RPC queries. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds || 10) } }
+      );
+    }
+
     const body = (await req.json()) as { path?: string; data?: string; rpcUrl?: string };
     const queryPath = (body.path || "").trim();
     const queryData = body.data ?? "";

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
@@ -17,10 +18,11 @@ import (
 )
 
 const (
-	maxBodyBytes    = 1 << 20 // 1 MB total request cap
-	maxFileCount    = 20
-	maxFileBytes    = 200 * 1024 // 200 KB per file
-	defaultTimeoutS = 12
+	maxBodyBytes         = 1 << 20 // 1 MB total request cap
+	maxFileCount         = 20
+	maxFileBytes         = 200 * 1024 // 200 KB per file
+	defaultTimeoutS      = 12
+	defaultMaxConcurrent = 4
 )
 
 type SourceFile struct {
@@ -66,7 +68,11 @@ type HealthResponse struct {
 	GnoRoot      string `json:"gnoRoot"`
 }
 
-var pkgDeclPattern = regexp.MustCompile(`(?m)^\s*package\s+([a-zA-Z_][a-zA-Z0-9_]*)`)
+var (
+	pkgDeclPattern = regexp.MustCompile(`(?m)^\s*package\s+([a-zA-Z_][a-zA-Z0-9_]*)`)
+	jobSemaphore   chan struct{}
+	sharedSecret   string
+)
 
 func main() {
 	port := os.Getenv("PORT")
@@ -74,10 +80,19 @@ func main() {
 		port = "8080"
 	}
 
+	sharedSecret = strings.TrimSpace(os.Getenv("RUNNER_SHARED_SECRET"))
+	maxConc := defaultMaxConcurrent
+	if rawConc := strings.TrimSpace(os.Getenv("RUNNER_MAX_CONCURRENT")); rawConc != "" {
+		if parsed, err := strconv.Atoi(rawConc); err == nil && parsed > 0 && parsed <= 16 {
+			maxConc = parsed
+		}
+	}
+	jobSemaphore = make(chan struct{}, maxConc)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", withCORS(handleHealth))
-	mux.HandleFunc("/verify", withCORS(handleVerify))
-	mux.HandleFunc("/preview", withCORS(handlePreview))
+	mux.HandleFunc("/verify", withCORS(withRunnerAuth(withConcurrencyLimit(handleVerify))))
+	mux.HandleFunc("/preview", withCORS(withRunnerAuth(withConcurrencyLimit(handlePreview))))
 
 	server := &http.Server{
 		Addr:              ":" + port,
@@ -97,12 +112,41 @@ func withCORS(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Runner-Secret")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		next(w, r)
+	}
+}
+
+func withRunnerAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if sharedSecret != "" {
+			provided := r.Header.Get("X-Runner-Secret")
+			if subtle.ConstantTimeCompare([]byte(provided), []byte(sharedSecret)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized runner access"})
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func withConcurrencyLimit(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case jobSemaphore <- struct{}{}:
+			defer func() { <-jobSemaphore }()
+			next(w, r)
+		case <-timer.C:
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "runner busy, please retry shortly"})
+		case <-r.Context().Done():
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "request canceled"})
+		}
 	}
 }
 

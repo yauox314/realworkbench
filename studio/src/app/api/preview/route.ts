@@ -1,10 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkEndpointRateLimit } from "@/lib/agent/rateLimit";
 import type { PackageFile } from "@/lib/gno/staticCheck";
 
 const RUNNER_URL = (process.env.GNO_RUNNER_URL || "http://localhost:8080").replace(/\/$/, "");
+const RUNNER_SECRET = (process.env.RUNNER_SHARED_SECRET || "").trim();
 
 export async function POST(req: NextRequest) {
   try {
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip") ||
+      "local";
+    const rl = checkEndpointRateLimit("preview", ip, 30);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { success: false, error: "Too many preview requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds || 10) } }
+      );
+    }
+
     const body = (await req.json()) as {
       modulePath?: string;
       renderPath?: string;
@@ -17,9 +31,12 @@ export async function POST(req: NextRequest) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 14000);
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (RUNNER_SECRET) headers["X-Runner-Secret"] = RUNNER_SECRET;
+
       const res = await fetch(`${RUNNER_URL}/preview`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ modulePath, renderPath, files }),
         signal: controller.signal,
         cache: "no-store",

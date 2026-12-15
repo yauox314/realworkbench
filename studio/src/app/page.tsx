@@ -20,8 +20,18 @@ import type { PackageFile } from "@/lib/gno/staticCheck";
 import type { RpcTraceEvent } from "@/lib/gno/rpc";
 import { STARTER_TEMPLATES } from "@/lib/gno/templates";
 import { connectAdenaWallet, isAdenaInstalled } from "@/lib/gno/adena";
+import {
+  createProjectFromTemplate,
+  createProjectId,
+  deriveProjectTitle,
+  loadProjects,
+  saveProjects,
+  type StoredMessage,
+  type WorkspaceProject,
+} from "@/lib/projects/storage";
 import { Header } from "@/components/Header";
 import { HeroHome } from "@/components/HeroHome";
+import { ProjectsDrawer } from "@/components/ProjectsDrawer";
 import {
   AgentChatPane,
   type ExtractedBundle,
@@ -54,13 +64,16 @@ export default function StudioPage() {
   const [mode, setMode] = useState<AgentMode>("build");
   const [activeTab, setActiveTab] = useState<ActiveTab>("preview");
   const [devMenuOpen, setDevMenuOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+
+  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
 
   const [modulePath, setModulePath] = useState<string>(initialTemplate.modulePath);
   const [files, setFiles] = useState<PackageFile[]>(initialTemplate.files);
   const [activeFileName, setActiveFileName] = useState<string>(initialTemplate.files[1].name);
 
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
-  const [sessionNonce, setSessionNonce] = useState(0);
   const [autoRenderKey, setAutoRenderKey] = useState(0);
 
   const [verifying, setVerifying] = useState(false);
@@ -76,6 +89,7 @@ export default function StudioPage() {
   const [traceEvents, setTraceEvents] = useState<RpcTraceEvent[]>([]);
 
   const devMenuRef = useRef<HTMLDivElement | null>(null);
+  const hydratedRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -98,7 +112,16 @@ export default function StudioPage() {
     } catch {
       // Ignore storage read errors.
     }
+
+    const loaded = loadProjects();
+    setProjects(loaded);
+    hydratedRef.current = true;
   }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    saveProjects(projects);
+  }, [projects]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -109,6 +132,16 @@ export default function StudioPage() {
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
+
+  const updateActiveProject = useCallback(
+    (updater: (proj: WorkspaceProject) => WorkspaceProject) => {
+      if (!activeProjectId) return;
+      setProjects((prev) =>
+        prev.map((p) => (p.id === activeProjectId ? updater({ ...p, updatedAt: Date.now() }) : p))
+      );
+    },
+    [activeProjectId]
+  );
 
   const handleSaveSettings = (next: AISettings) => {
     setAiSettings(next);
@@ -172,6 +205,20 @@ export default function StudioPage() {
   };
 
   const handleStartPrompt = (promptText: string) => {
+    const newProj: WorkspaceProject = {
+      id: createProjectId(),
+      title: deriveProjectTitle(promptText),
+      modulePath: initialTemplate.modulePath,
+      files: initialTemplate.files.map((f) => ({ ...f })),
+      messages: [],
+      updatedAt: Date.now(),
+    };
+    setProjects((prev) => [newProj, ...prev]);
+    setActiveProjectId(newProj.id);
+    setModulePath(newProj.modulePath);
+    setFiles(newProj.files);
+    setActiveFileName(newProj.files[1]?.name || newProj.files[0].name);
+    setVerifyResult(null);
     setViewMode("workspace");
     setActiveTab("preview");
     setPendingPrompt({ id: `${Date.now()}`, text: promptText });
@@ -179,28 +226,78 @@ export default function StudioPage() {
 
   const handleNewApp = () => {
     setPendingPrompt(null);
-    setSessionNonce((n) => n + 1);
+    setActiveProjectId(null);
     setVerifyResult(null);
     setViewMode("home");
   };
 
   const handleOpenDevTools = () => {
+    if (!activeProjectId) {
+      if (projects.length > 0) {
+        const latest = projects[0];
+        setActiveProjectId(latest.id);
+        setModulePath(latest.modulePath);
+        setFiles(latest.files);
+      } else {
+        const starter = createProjectFromTemplate(initialTemplate);
+        setProjects([starter]);
+        setActiveProjectId(starter.id);
+        setModulePath(starter.modulePath);
+        setFiles(starter.files);
+      }
+    }
     setViewMode("workspace");
     setActiveTab("inspect");
+  };
+
+  const handleSelectProject = (id: string) => {
+    const found = projects.find((p) => p.id === id);
+    if (!found) return;
+    setPendingPrompt(null);
+    setActiveProjectId(found.id);
+    setModulePath(found.modulePath);
+    setFiles(found.files);
+    const primary = found.files.find((f) => f.name.endsWith(".gno") && !f.name.endsWith("_test.gno"));
+    setActiveFileName(primary?.name || found.files[0]?.name || "gnomod.toml");
+    setVerifyResult(null);
+    setViewMode("workspace");
+    setActiveTab("preview");
+    setAutoRenderKey((k) => k + 1);
+    void runVerifyForBundle(found.modulePath, found.files);
+  };
+
+  const handleRenameProject = (id: string, nextTitle: string) => {
+    setProjects((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, title: nextTitle, updatedAt: Date.now() } : p))
+    );
+  };
+
+  const handleDeleteProject = (id: string) => {
+    const remaining = projects.filter((p) => p.id !== id);
+    setProjects(remaining);
+    if (activeProjectId === id) {
+      setActiveProjectId(null);
+      setPendingPrompt(null);
+      setVerifyResult(null);
+      setViewMode("home");
+    }
   };
 
   const handleLoadTemplate = (slug: string) => {
     const tpl = STARTER_TEMPLATES.find((item) => item.slug === slug);
     if (!tpl) return;
-    setModulePath(tpl.modulePath);
-    setFiles(tpl.files);
-    const primary = tpl.files.find((f) => f.name.endsWith(".gno") && !f.name.endsWith("_test.gno"));
-    setActiveFileName(primary?.name || tpl.files[0].name);
+    const newProj = createProjectFromTemplate(tpl);
+    setProjects((prev) => [newProj, ...prev]);
+    setActiveProjectId(newProj.id);
+    setModulePath(newProj.modulePath);
+    setFiles(newProj.files);
+    const primary = newProj.files.find((f) => f.name.endsWith(".gno") && !f.name.endsWith("_test.gno"));
+    setActiveFileName(primary?.name || newProj.files[0].name);
     setVerifyResult(null);
     setViewMode("workspace");
     setActiveTab("preview");
     setAutoRenderKey((k) => k + 1);
-    void runVerifyForBundle(tpl.modulePath, tpl.files);
+    void runVerifyForBundle(newProj.modulePath, newProj.files);
   };
 
   const handleApplyAgentFiles = useCallback(
@@ -219,20 +316,38 @@ export default function StudioPage() {
       } else {
         setActiveTab("editor");
       }
+      updateActiveProject((proj) => ({
+        ...proj,
+        modulePath: bundle.modulePath,
+        files: bundle.files,
+      }));
       void runVerifyForBundle(bundle.modulePath, bundle.files);
     },
-    [runVerifyForBundle]
+    [runVerifyForBundle, updateActiveProject]
   );
 
+  const handleMessagesSync = useCallback(
+    (nextMessages: StoredMessage[]) => {
+      updateActiveProject((proj) => ({
+        ...proj,
+        messages: nextMessages,
+      }));
+    },
+    [updateActiveProject]
+  );
+
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
   const isDevTab = activeTab === "inspect" || activeTab === "tracer" || activeTab === "registry";
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#070b14] text-slate-200">
       <Header
         isWorkspace={viewMode === "workspace"}
+        projectCount={projects.length}
         walletAddress={walletAddress}
         connectingWallet={connectingWallet}
         hasByok={Boolean(aiSettings.apiKey.trim())}
+        onOpenProjects={() => setProjectsOpen(true)}
         onNewApp={handleNewApp}
         onOpenDevTools={handleOpenDevTools}
         onConnectWallet={handleConnectWallet}
@@ -265,13 +380,18 @@ export default function StudioPage() {
           {/* Left: AI Builder Chat */}
           <section className="min-h-0 overflow-hidden">
             <AgentChatPane
+              key={activeProject?.id || "ephemeral"}
+              projectId={activeProject?.id || "ephemeral"}
+              initialMessages={activeProject?.messages || []}
               mode={mode}
               onModeChange={setMode}
               modulePath={modulePath}
               files={files}
               aiSettings={aiSettings}
+              walletAddress={walletAddress}
               pendingPrompt={pendingPrompt}
-              sessionNonce={sessionNonce}
+              onPromptConsumed={() => setPendingPrompt(null)}
+              onMessagesSync={handleMessagesSync}
               onApplyFiles={handleApplyAgentFiles}
             />
           </section>
@@ -446,19 +566,28 @@ export default function StudioPage() {
                   activeFileName={activeFileName}
                   verifying={verifying}
                   verifyResult={verifyResult}
-                  onChangeModulePath={setModulePath}
+                  onChangeModulePath={(nextPath) => {
+                    setModulePath(nextPath);
+                    updateActiveProject((proj) => ({ ...proj, modulePath: nextPath }));
+                  }}
                   onSelectFile={setActiveFileName}
-                  onUpdateFileBody={(name, body) =>
-                    setFiles((prev) => prev.map((f) => (f.name === name ? { ...f, body } : f)))
-                  }
+                  onUpdateFileBody={(name, body) => {
+                    const next = files.map((f) => (f.name === name ? { ...f, body } : f));
+                    setFiles(next);
+                    updateActiveProject((proj) => ({ ...proj, files: next }));
+                  }}
                   onAddFile={(name) => {
-                    setFiles((prev) => [...prev, { name, body: `package main\n` }]);
+                    const next = [...files, { name, body: `package main\n` }];
+                    setFiles(next);
+                    updateActiveProject((proj) => ({ ...proj, files: next }));
                     setActiveFileName(name);
                   }}
                   onDeleteFile={(name) => {
-                    setFiles((prev) => prev.filter((f) => f.name !== name));
+                    const next = files.filter((f) => f.name !== name);
+                    setFiles(next);
+                    updateActiveProject((proj) => ({ ...proj, files: next }));
                     if (activeFileName === name) {
-                      setActiveFileName(files[0].name);
+                      setActiveFileName(next[0]?.name || "");
                     }
                   }}
                   onLoadTemplate={handleLoadTemplate}
@@ -487,6 +616,17 @@ export default function StudioPage() {
         </main>
       )}
 
+      <ProjectsDrawer
+        open={projectsOpen}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        onSelectProject={handleSelectProject}
+        onRenameProject={handleRenameProject}
+        onDeleteProject={handleDeleteProject}
+        onNewProject={handleNewApp}
+        onClose={() => setProjectsOpen(false)}
+      />
+
       <SettingsModal
         open={settingsOpen}
         settings={aiSettings}
@@ -504,6 +644,13 @@ export default function StudioPage() {
         onClose={() => setDeployOpen(false)}
         onTrace={pushTrace}
         onConnectWallet={handleConnectWallet}
+        onDeployed={(deployedPath, txHash) =>
+          updateActiveProject((proj) => ({
+            ...proj,
+            deployedPath,
+            deployedTxHash: txHash,
+          }))
+        }
       />
     </div>
   );

@@ -9,6 +9,8 @@ services:
     environment:
       - PORT=8080
       - RUNNER_TIMEOUT_SECONDS=12
+      - RUNNER_MAX_CONCURRENT=${RUNNER_MAX_CONCURRENT:-4}
+      - RUNNER_SHARED_SECRET=${RUNNER_SHARED_SECRET:-rw-local-internal-secret}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/health"]
       interval: 15s
@@ -30,6 +32,7 @@ services:
         required: false
     environment:
       - GNO_RUNNER_URL=http://runner:8080
+      - RUNNER_SHARED_SECRET=${RUNNER_SHARED_SECRET:-rw-local-internal-secret}
       - NEXT_PUBLIC_ONYX_RPC=${NEXT_PUBLIC_ONYX_RPC:-https://rpc.onyx.testnets.gno.land:443}
       - NEXT_PUBLIC_ONYX_GNOWEB=${NEXT_PUBLIC_ONYX_GNOWEB:-https://onyx.testnets.gno.land}
       - NEXT_PUBLIC_ONYX_CHAIN_ID=${NEXT_PUBLIC_ONYX_CHAIN_ID:-onyx-1}

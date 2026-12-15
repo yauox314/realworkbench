@@ -15,6 +15,7 @@ import {
 import { useI18n } from "@/lib/i18n/context";
 import type { AgentMode } from "@/lib/agent/prompts";
 import type { PackageFile } from "@/lib/gno/staticCheck";
+import type { StoredMessage } from "@/lib/projects/storage";
 import type { AISettings } from "./SettingsModal";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
@@ -28,14 +29,24 @@ export interface PendingPrompt {
   text: string;
 }
 
+interface QuotaBannerState {
+  tier: string;
+  remaining: number;
+  limit: number;
+}
+
 interface AgentChatPaneProps {
+  projectId: string;
+  initialMessages: StoredMessage[];
   mode: AgentMode;
   onModeChange: (mode: AgentMode) => void;
   modulePath: string;
   files: PackageFile[];
   aiSettings: AISettings;
+  walletAddress: string | null;
   pendingPrompt: PendingPrompt | null;
-  sessionNonce: number;
+  onPromptConsumed: () => void;
+  onMessagesSync: (messages: StoredMessage[]) => void;
   onApplyFiles: (bundle: ExtractedBundle, options?: { autoPreview?: boolean }) => void;
 }
 
@@ -75,24 +86,33 @@ function stripBundleBlock(text: string): string {
 }
 
 export function AgentChatPane({
+  projectId,
+  initialMessages,
   mode,
   onModeChange,
   modulePath,
   files,
   aiSettings,
+  walletAddress,
   pendingPrompt,
-  sessionNonce,
+  onPromptConsumed,
+  onMessagesSync,
   onApplyFiles,
 }: AgentChatPaneProps) {
   const { locale, t } = useI18n();
   const [appliedMessageIds, setAppliedMessageIds] = useState<Record<string, boolean>>({});
+  const [quotaInfo, setQuotaInfo] = useState<QuotaBannerState | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastConsumedPromptIdRef = useRef<string | null>(null);
   const lastAutoAppliedMsgIdRef = useRef<string | null>(null);
+  const lastSyncedSigRef = useRef<string>("");
 
   const requestHeaders: Record<string, string> = {};
   if (aiSettings.apiKey.trim()) {
     requestHeaders["x-byok-key"] = aiSettings.apiKey.trim();
+  }
+  if (walletAddress) {
+    requestHeaders["x-wallet-address"] = walletAddress;
   }
 
   const {
@@ -102,10 +122,15 @@ export function AgentChatPane({
     handleSubmit,
     append,
     stop,
-    setMessages,
     status,
     error,
   } = useChat({
+    id: projectId,
+    initialMessages: initialMessages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+    })),
     api: "/api/agent",
     headers: requestHeaders,
     body: {
@@ -116,24 +141,43 @@ export function AgentChatPane({
       provider: aiSettings.provider,
       model: aiSettings.model,
     },
+    onResponse: (res) => {
+      const tier = res.headers.get("x-quota-tier");
+      const remaining = Number(res.headers.get("x-quota-remaining"));
+      const limit = Number(res.headers.get("x-quota-limit"));
+      if (tier && Number.isFinite(remaining) && Number.isFinite(limit)) {
+        setQuotaInfo({ tier, remaining, limit });
+      }
+    },
   });
 
   const isBusy = status === "submitted" || status === "streaming";
-
-  // Reset chat cleanly when user clicks "+ New App".
-  useEffect(() => {
-    setMessages([]);
-    setAppliedMessageIds({});
-    lastAutoAppliedMsgIdRef.current = null;
-  }, [sessionNonce, setMessages]);
 
   // Consume initial prompt submitted from HeroHome exactly once (StrictMode-safe).
   useEffect(() => {
     if (!pendingPrompt) return;
     if (lastConsumedPromptIdRef.current === pendingPrompt.id) return;
     lastConsumedPromptIdRef.current = pendingPrompt.id;
+    onPromptConsumed();
     void append({ role: "user", content: pendingPrompt.text });
-  }, [pendingPrompt, append]);
+  }, [pendingPrompt, append, onPromptConsumed]);
+
+  // Persist conversation history back to the active WorkspaceProject when a turn finishes.
+  useEffect(() => {
+    if (status !== "ready" || messages.length === 0) return;
+    const cleaned: StoredMessage[] = messages
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => ({
+        id: m.id,
+        role: m.role as "user" | "assistant",
+        content: m.content || "",
+      }));
+    const sig = cleaned.map((m) => `${m.id}:${m.content.length}`).join("|");
+    if (sig && sig !== lastSyncedSigRef.current) {
+      lastSyncedSigRef.current = sig;
+      onMessagesSync(cleaned);
+    }
+  }, [status, messages, onMessagesSync]);
 
   // Auto-apply & auto-preview the latest finished assistant file bundle.
   useEffect(() => {
@@ -165,6 +209,27 @@ export function AgentChatPane({
     onApplyFiles(bundle, { autoPreview: true });
     setAppliedMessageIds((prev) => ({ ...prev, [msgId]: true }));
   };
+
+  const quotaLabel = (() => {
+    if (aiSettings.apiKey.trim()) {
+      return `${t.quota.byokTier} · ${t.quota.unlimited}`;
+    }
+    if (quotaInfo) {
+      const tierText =
+        quotaInfo.tier === "wallet"
+          ? t.quota.walletTier
+          : quotaInfo.tier === "byok"
+          ? t.quota.byokTier
+          : t.quota.guestTier;
+      return quotaInfo.limit < 0
+        ? `${tierText} · ${t.quota.unlimited}`
+        : `${tierText} · ${quotaInfo.remaining}/${quotaInfo.limit}`;
+    }
+    if (walletAddress) {
+      return `${t.quota.walletTier} · 20/20`;
+    }
+    return t.agent.demoNotice;
+  })();
 
   return (
     <div className="flex h-full flex-col border-r border-slate-800/80 bg-[#090e1a]">
@@ -359,11 +424,7 @@ export function AgentChatPane({
             className="w-full resize-none bg-transparent px-1.5 py-1 text-xs text-slate-100 placeholder-slate-500 outline-none"
           />
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate px-1 text-[10px] text-slate-500">
-              {aiSettings.apiKey.trim()
-                ? `${t.agent.byokActive} (${aiSettings.model})`
-                : t.agent.demoNotice}
-            </span>
+            <span className="truncate px-1 text-[10px] text-slate-400">{quotaLabel}</span>
             {isBusy ? (
               <button
                 type="button"

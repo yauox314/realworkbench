@@ -17,6 +17,7 @@ interface DeployModalProps {
   onClose: () => void;
   onTrace: (evt: RpcTraceEvent) => void;
   onConnectWallet: () => Promise<void>;
+  onDeployed?: (deployedPath: string, txHash: string) => void;
 }
 
 const ONYX_GNOWEB = (process.env.NEXT_PUBLIC_ONYX_GNOWEB || "https://onyx.testnets.gno.land").replace(
@@ -36,6 +37,7 @@ export function DeployModal({
   onClose,
   onTrace,
   onConnectWallet,
+  onDeployed,
 }: DeployModalProps) {
   const { t } = useI18n();
   const [targetPath, setTargetPath] = useState(modulePath);
@@ -92,6 +94,7 @@ export function DeployModal({
         onTrace,
       });
       setTxHash(res.txHash || "broadcasted");
+      onDeployed?.(targetPath.trim(), res.txHash || "broadcasted");
 
       setCheckingInert(true);
       await new Promise((r) => setTimeout(r, 2500));

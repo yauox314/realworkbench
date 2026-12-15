@@ -1,14 +1,16 @@
 "use client";
 
 import React from "react";
-import { Hammer, KeyRound, Wallet, Globe, LogOut, Plus, Wrench } from "lucide-react";
+import { FolderKanban, Globe, Hammer, KeyRound, LogOut, Plus, Wallet, Wrench } from "lucide-react";
 import { useI18n } from "@/lib/i18n/context";
 
 interface HeaderProps {
   isWorkspace: boolean;
+  projectCount: number;
   walletAddress: string | null;
   connectingWallet: boolean;
   hasByok: boolean;
+  onOpenProjects: () => void;
   onNewApp: () => void;
   onOpenDevTools: () => void;
   onConnectWallet: () => void;
@@ -18,9 +20,11 @@ interface HeaderProps {
 
 export function Header({
   isWorkspace,
+  projectCount,
   walletAddress,
   connectingWallet,
   hasByok,
+  onOpenProjects,
   onNewApp,
   onOpenDevTools,
   onConnectWallet,
@@ -35,7 +39,7 @@ export function Header({
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/70 bg-[#0b1120]/95 px-4 py-2.5 backdrop-blur">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
         <button
           type="button"
           onClick={onNewApp}
@@ -47,10 +51,22 @@ export function Header({
           <span className="text-sm font-bold tracking-tight text-white">{t.brand.name}</span>
         </button>
 
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+        <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 sm:inline-flex">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
           {t.brand.networkLabel}
         </span>
+
+        <button
+          type="button"
+          onClick={onOpenProjects}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-slate-700 hover:text-white"
+        >
+          <FolderKanban className="h-3.5 w-3.5 text-sky-400" />
+          <span>{t.header.projectsButton}</span>
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+            {projectCount}
+          </span>
+        </button>
 
         {isWorkspace && (
           <button
@@ -59,7 +75,7 @@ export function Header({
             className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>{t.header.newApp}</span>
+            <span className="hidden sm:inline">{t.header.newApp}</span>
           </button>
         )}
       </div>
