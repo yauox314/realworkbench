@@ -10,9 +10,15 @@ interface PreviewPaneProps {
   modulePath: string;
   files: PackageFile[];
   autoRenderKey: number;
+  isBuilding?: boolean;
 }
 
-export function PreviewPane({ modulePath, files, autoRenderKey }: PreviewPaneProps) {
+export function PreviewPane({
+  modulePath,
+  files,
+  autoRenderKey,
+  isBuilding = false,
+}: PreviewPaneProps) {
   const { t } = useI18n();
   const [renderPath, setRenderPath] = useState("");
   const [showSubpath, setShowSubpath] = useState(false);
@@ -21,6 +27,12 @@ export function PreviewPane({ modulePath, files, autoRenderKey }: PreviewPanePro
   const [error, setError] = useState<string>("");
 
   const handleRender = useCallback(async () => {
+    if (files.length === 0) {
+      setMarkdown("");
+      setError("");
+      setRendering(false);
+      return;
+    }
     setRendering(true);
     setError("");
     try {
@@ -77,7 +89,7 @@ export function PreviewPane({ modulePath, files, autoRenderKey }: PreviewPanePro
           </button>
           <button
             type="button"
-            disabled={rendering}
+            disabled={rendering || files.length === 0}
             onClick={handleRender}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
           >
@@ -100,6 +112,18 @@ export function PreviewPane({ modulePath, files, autoRenderKey }: PreviewPanePro
       <div className="flex-1 overflow-y-auto rounded-2xl border border-slate-800/90 bg-[#0b1120] p-6 shadow-inner">
         {markdown ? (
           <MarkdownRenderer content={markdown} />
+        ) : files.length === 0 && isBuilding ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10">
+              <Loader2 className="h-6 w-6 animate-spin text-sky-400" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-white">{t.preview.buildingTitle}</div>
+              <p className="mx-auto max-w-sm text-xs leading-relaxed text-slate-400">
+                {t.preview.buildingSubtitle}
+              </p>
+            </div>
+          </div>
         ) : (
           <div className="flex h-full items-center justify-center text-center text-xs text-slate-500">
             {rendering ? t.preview.rendering : t.preview.emptyHint}

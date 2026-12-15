@@ -4,6 +4,34 @@ import { loadGnoSkill } from "./skills";
 
 export type AgentMode = "plan" | "build";
 
+const MAX_WORKSPACE_CONTEXT_CHARS = 16000;
+
+function formatWorkspaceFiles(files: PackageFile[]): string {
+  if (files.length === 0) {
+    return "Current workspace files: (empty — brand-new workspace; create gnomod.toml, the main .gno file with Render(path string) string, and a comprehensive _test.gno file from scratch)";
+  }
+
+  let remaining = MAX_WORKSPACE_CONTEXT_CHARS;
+  const sections: string[] = ["Current workspace files:"];
+
+  for (const file of files) {
+    if (remaining <= 0) {
+      sections.push(`### ${file.name}\n// ... (truncated)`);
+      continue;
+    }
+
+    const body =
+      file.body.length > remaining
+        ? `${file.body.slice(0, remaining)}\n// ... (truncated)`
+        : file.body;
+    remaining -= Math.min(file.body.length, remaining);
+
+    sections.push(`### ${file.name}\n\`\`\`\n${body}\n\`\`\``);
+  }
+
+  return sections.join("\n\n");
+}
+
 export function buildSystemPrompt(params: {
   mode: AgentMode;
   locale: Locale;
@@ -21,8 +49,6 @@ export function buildSystemPrompt(params: {
       ? "CURRENT MODE: PLAN. Do NOT emit a final ```realmworkbench-files``` bundle unless the user explicitly switches to Build. Focus on architecture, state model, crossing security boundaries, Render() routes, and test plan. Answer general questions directly without calling tools unless inspecting a live Onyx path."
       : "CURRENT MODE: BUILD. If the user is asking a general/informational question (such as what apps can be built or how Gno works), answer directly in 1 response WITHOUT calling tools or emitting a file bundle. When the user asks to build, create, or modify an app/realm, write clean Gno code + unit tests, call verify_gno_package (auto-repairing any errors), and conclude with a ```realmworkbench-files``` JSON block.";
 
-  const fileList = params.files.map((f) => `- ${f.name} (${f.body.length} chars)`).join("\n");
-
   return [
     coreGuardrails,
     "",
@@ -31,7 +57,6 @@ export function buildSystemPrompt(params: {
     modeInstruction,
     "",
     `Active workspace module path: ${params.modulePath}`,
-    "Current workspace files:",
-    fileList || "(empty)",
+    formatWorkspaceFiles(params.files),
   ].join("\n");
 }

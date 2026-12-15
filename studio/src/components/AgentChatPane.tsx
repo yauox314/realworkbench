@@ -48,6 +48,9 @@ interface AgentChatPaneProps {
   onPromptConsumed: () => void;
   onMessagesSync: (messages: StoredMessage[]) => void;
   onApplyFiles: (bundle: ExtractedBundle, options?: { autoPreview?: boolean }) => void;
+  onBusyChange?: (busy: boolean) => void;
+  onConnectWallet?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const BUNDLE_REGEX = /```realmworkbench-files\s*([\s\S]*?)```/g;
@@ -81,8 +84,66 @@ function extractFileBundle(text: string): ExtractedBundle | null {
   }
 }
 
-function stripBundleBlock(text: string): string {
-  return text.replace(BUNDLE_REGEX, "").trim();
+const STREAMING_BUNDLE_REGEX = /```realmworkbench-files[\s\S]*$/;
+
+function stripBundleForDisplay(text: string): {
+  displayText: string;
+  isStreamingBundle: boolean;
+} {
+  const withoutComplete = text.replace(BUNDLE_REGEX, "");
+  const isStreamingBundle = STREAMING_BUNDLE_REGEX.test(withoutComplete);
+  const displayText = withoutComplete.replace(STREAMING_BUNDLE_REGEX, "").trim();
+  return { displayText, isStreamingBundle };
+}
+
+function extractVerifiedToolBundle(
+  parts?: ReadonlyArray<{ type: string; [key: string]: unknown }>
+): ExtractedBundle | null {
+  if (!Array.isArray(parts)) return null;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    if (!part || part.type !== "tool-invocation") continue;
+    const inv = part.toolInvocation as
+      | {
+          toolName?: string;
+          state?: string;
+          args?: { modulePath?: unknown; files?: unknown };
+          result?: { passed?: unknown };
+        }
+      | undefined;
+    if (!inv || inv.toolName !== "verify_gno_package" || inv.state !== "result") continue;
+    if (!inv.result || inv.result.passed !== true) continue;
+    const rawFiles = inv.args?.files;
+    if (!Array.isArray(rawFiles) || rawFiles.length === 0) continue;
+    const validFiles = rawFiles.filter(
+      (f): f is PackageFile =>
+        Boolean(f) &&
+        typeof (f as PackageFile).name === "string" &&
+        typeof (f as PackageFile).body === "string"
+    );
+    if (validFiles.length === 0) continue;
+    const rawPath = inv.args?.modulePath;
+    return {
+      modulePath:
+        typeof rawPath === "string" && rawPath.trim()
+          ? rawPath.trim()
+          : "gno.land/r/demo/workbench_app",
+      files: validFiles,
+    };
+  }
+  return null;
+}
+
+function formatAgentError(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown };
+    if (parsed && typeof parsed.error === "string" && parsed.error.trim()) {
+      return parsed.error.trim();
+    }
+  } catch {
+    // Raw message is plain text, not JSON.
+  }
+  return raw;
 }
 
 export function AgentChatPane({
@@ -98,6 +159,9 @@ export function AgentChatPane({
   onPromptConsumed,
   onMessagesSync,
   onApplyFiles,
+  onBusyChange,
+  onConnectWallet,
+  onOpenSettings,
 }: AgentChatPaneProps) {
   const { locale, t } = useI18n();
   const [appliedMessageIds, setAppliedMessageIds] = useState<Record<string, boolean>>({});
@@ -153,6 +217,10 @@ export function AgentChatPane({
 
   const isBusy = status === "submitted" || status === "streaming";
 
+  useEffect(() => {
+    onBusyChange?.(isBusy);
+  }, [isBusy, onBusyChange]);
+
   // Consume initial prompt submitted from HeroHome exactly once (StrictMode-safe).
   useEffect(() => {
     if (!pendingPrompt) return;
@@ -186,7 +254,8 @@ export function AgentChatPane({
     if (!latest || latest.role !== "assistant") return;
     if (lastAutoAppliedMsgIdRef.current === latest.id) return;
 
-    const bundle = extractFileBundle(latest.content || "");
+    const bundle =
+      extractFileBundle(latest.content || "") || extractVerifiedToolBundle(latest.parts);
     if (!bundle) return;
 
     lastAutoAppliedMsgIdRef.current = latest.id;
@@ -289,8 +358,12 @@ export function AgentChatPane({
         {messages.map((m) => {
           const isUser = m.role === "user";
           const rawText = m.content || "";
-          const bundle = !isUser ? extractFileBundle(rawText) : null;
-          const displayText = !isUser ? stripBundleBlock(rawText) : rawText;
+          const bundle = !isUser
+            ? extractFileBundle(rawText) || extractVerifiedToolBundle(m.parts)
+            : null;
+          const { displayText, isStreamingBundle } = !isUser
+            ? stripBundleForDisplay(rawText)
+            : { displayText: rawText, isStreamingBundle: false };
           const toolParts = (m.parts || []).filter((p) => p.type === "tool-invocation");
 
           return (
@@ -361,6 +434,13 @@ export function AgentChatPane({
 
               {displayText && <MarkdownRenderer content={displayText} compact />}
 
+              {!bundle && isStreamingBundle && (
+                <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] font-medium text-sky-300">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
+                  <span>{t.agent.packagingFiles}</span>
+                </div>
+              )}
+
               {bundle && (
                 <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
                   <div className="min-w-0">
@@ -398,11 +478,40 @@ export function AgentChatPane({
           </div>
         )}
 
-        {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200">
-            <strong>{t.agent.errorPrefix}:</strong> {error.message}
-          </div>
-        )}
+        {error &&
+          (() => {
+            const formattedError = formatAgentError(error.message || "");
+            const showUpgradeActions = /limit|api key|byok/i.test(formattedError);
+            return (
+              <div className="space-y-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+                <div>
+                  <strong>{t.agent.errorPrefix}:</strong> {formattedError}
+                </div>
+                {showUpgradeActions && (onConnectWallet || onOpenSettings) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!walletAddress && onConnectWallet && (
+                      <button
+                        type="button"
+                        onClick={onConnectWallet}
+                        className="rounded-md bg-sky-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-sky-400"
+                      >
+                        {t.header.connectWallet}
+                      </button>
+                    )}
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-800"
+                      >
+                        {t.header.settings}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
       </div>
 
       {/* Prompt Form */}

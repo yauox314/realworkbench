@@ -134,6 +134,7 @@ import (
 	"chain"
 	"chain/banker"
 	"chain/runtime"
+	"chain/runtime/unsafe"
 	"strconv"
 	"strings"
 )
@@ -154,11 +155,14 @@ func init() {
 
 func Deposit(cur realm, lockBlocks int64) int64 {
 	runtime.AssertOriginCall()
+	if !cur.Previous().IsUserCall() {
+		panic("direct user call required")
+	}
 	if lockBlocks < 0 || lockBlocks > 1_000_000 {
 		panic("lockBlocks out of bounds")
 	}
 
-	ugnot := banker.OriginSend().AmountOf("ugnot")
+	ugnot := unsafe.OriginSend().AmountOf("ugnot")
 	if ugnot <= 0 {
 		panic("must attach positive ugnot")
 	}
@@ -194,8 +198,8 @@ func Withdraw(cur realm, amount int64) {
 	}
 
 	v.Balance -= amount
-	realmAddr := runtime.CurrentRealm().Address()
-	b := banker.NewBanker(banker.BankerTypeRealmSend)
+	realmAddr := cur.Address()
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 	b.SendCoins(realmAddr, caller, chain.Coins{{Denom: "ugnot", Amount: amount}})
 }
 

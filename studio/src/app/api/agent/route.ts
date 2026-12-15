@@ -15,6 +15,8 @@ import { checkTieredAgentQuota } from "@/lib/agent/rateLimit";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
 import type { Locale } from "@/lib/i18n/types";
 
+export const maxDuration = 120;
+
 const RUNNER_URL = (process.env.GNO_RUNNER_URL || "http://localhost:8080").replace(/\/$/, "");
 const RUNNER_SECRET = (process.env.RUNNER_SHARED_SECRET || "").trim();
 const ONYX_RPC = (process.env.NEXT_PUBLIC_ONYX_RPC || "https://rpc.onyx.testnets.gno.land:443").replace(
@@ -213,7 +215,7 @@ export async function POST(req: NextRequest) {
       system,
       messages,
       maxRetries: 1,
-      maxSteps: 6,
+      maxSteps: 10,
       tools: {
         load_gno_skill: tool({
           description:

@@ -89,9 +89,9 @@ func TestPostNoteAndRender(cur realm, t *testing.T) {
 
 ---
 
-## Example 2: Time-Locked Vault Pattern (`chain/banker` + `chain/runtime`)
+## Example 2: Time-Locked Vault Pattern (`chain/banker` + `chain/runtime` + `chain/runtime/unsafe`)
 Key pattern:
 - Track `struct Vault { Owner address; Balance int64; UnlockHeight int64 }` in deterministic slice/map.
-- `Deposit(cur realm, lockBlocks int64)` validates `lockBlocks >= 0`, checks `banker.OriginSend().AmountOf("ugnot") > 0`, sets `UnlockHeight = runtime.ChainHeight() + lockBlocks`.
-- `Withdraw(cur realm, amount int64)` checks `runtime.ChainHeight() >= v.UnlockHeight`, deducts balance BEFORE calling `banker.NewBanker(banker.BankerTypeRealmSend).SendCoins(...)`.
+- `Deposit(cur realm, lockBlocks int64)` checks `runtime.AssertOriginCall()` and `cur.Previous().IsUserCall()`, validates `lockBlocks >= 0`, reads `unsafe.OriginSend().AmountOf("ugnot") > 0` (from `"chain/runtime/unsafe"`), and sets `UnlockHeight = runtime.ChainHeight() + lockBlocks`.
+- `Withdraw(cur realm, amount int64)` checks `runtime.ChainHeight() >= v.UnlockHeight`, deducts balance BEFORE calling `banker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(), caller, ...)`.
 - Render a CSP-safe base64 SVG progress bar in `Render(path)`.

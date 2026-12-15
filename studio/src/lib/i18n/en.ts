@@ -92,6 +92,7 @@ export const en: Dictionary = {
     ],
     applyFiles: "Apply to Workspace",
     filesApplied: "Applied",
+    packagingFiles: "Packaging app files...",
     toolRunning: "Working",
     toolDone: "Done",
     toolLabels: {
@@ -160,6 +161,9 @@ export const en: Dictionary = {
     rendering: "Rendering...",
     emptyHint: "Your live app preview will appear here automatically once ready.",
     sourceNote: "Rendered directly by GnoVM.",
+    buildingTitle: "Building your Gno.land app...",
+    buildingSubtitle:
+      "AI is writing code and running automated GnoVM tests. Your live preview will appear here automatically.",
   },
   inspect: {
     title: "Explore Live Apps on Onyx",

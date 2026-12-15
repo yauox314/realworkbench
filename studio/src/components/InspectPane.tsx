@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Search, Send } from "lucide-react";
 import { useI18n } from "@/lib/i18n/context";
 import {
@@ -47,6 +47,11 @@ export function InspectPane({ walletAddress, onTrace, onConnectWallet }: Inspect
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    void handleInspect("gno.land/r/sys/users");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleCall = async (funcName: string) => {
     if (!inspection) return;

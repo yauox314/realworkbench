@@ -74,6 +74,7 @@ export default function StudioPage() {
   const [activeFileName, setActiveFileName] = useState<string>(initialTemplate.files[1].name);
 
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
+  const [agentBusy, setAgentBusy] = useState(false);
   const [autoRenderKey, setAutoRenderKey] = useState(0);
 
   const [verifying, setVerifying] = useState(false);
@@ -208,8 +209,8 @@ export default function StudioPage() {
     const newProj: WorkspaceProject = {
       id: createProjectId(),
       title: deriveProjectTitle(promptText),
-      modulePath: initialTemplate.modulePath,
-      files: initialTemplate.files.map((f) => ({ ...f })),
+      modulePath: "gno.land/r/demo/workbench_app",
+      files: [],
       messages: [],
       updatedAt: Date.now(),
     };
@@ -217,7 +218,7 @@ export default function StudioPage() {
     setActiveProjectId(newProj.id);
     setModulePath(newProj.modulePath);
     setFiles(newProj.files);
-    setActiveFileName(newProj.files[1]?.name || newProj.files[0].name);
+    setActiveFileName("");
     setVerifyResult(null);
     setViewMode("workspace");
     setActiveTab("preview");
@@ -226,6 +227,7 @@ export default function StudioPage() {
 
   const handleNewApp = () => {
     setPendingPrompt(null);
+    setAgentBusy(false);
     setActiveProjectId(null);
     setVerifyResult(null);
     setViewMode("home");
@@ -393,6 +395,9 @@ export default function StudioPage() {
               onPromptConsumed={() => setPendingPrompt(null)}
               onMessagesSync={handleMessagesSync}
               onApplyFiles={handleApplyAgentFiles}
+              onBusyChange={setAgentBusy}
+              onConnectWallet={handleConnectWallet}
+              onOpenSettings={() => setSettingsOpen(true)}
             />
           </section>
 
@@ -531,9 +536,9 @@ export default function StudioPage() {
 
                 <button
                   type="button"
-                  disabled={verifying}
+                  disabled={verifying || files.length === 0}
                   onClick={() => void runVerifyForBundle(modulePath, files)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
                 >
                   <Play className="h-3 w-3 text-sky-400" />
                   <span>{t.workspace.verifyButton}</span>
@@ -541,8 +546,9 @@ export default function StudioPage() {
 
                 <button
                   type="button"
+                  disabled={files.length === 0}
                   onClick={() => setDeployOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
                 >
                   <Rocket className="h-3.5 w-3.5" />
                   <span>{t.workspace.launchApp}</span>
@@ -556,6 +562,7 @@ export default function StudioPage() {
                   modulePath={modulePath}
                   files={files}
                   autoRenderKey={autoRenderKey}
+                  isBuilding={agentBusy}
                 />
               )}
 

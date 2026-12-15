@@ -92,6 +92,7 @@ export const ko: Dictionary = {
     ],
     applyFiles: "작업 공간에 적용",
     filesApplied: "적용됨",
+    packagingFiles: "앱 파일 패키징 중...",
     toolRunning: "진행 중",
     toolDone: "완료",
     toolLabels: {
@@ -160,6 +161,9 @@ export const ko: Dictionary = {
     rendering: "렌더링 중...",
     emptyHint: "앱이 준비되면 실시간 미리보기가 자동으로 표시됩니다.",
     sourceNote: "GnoVM에서 직접 렌더링되었습니다.",
+    buildingTitle: "Gno.land 앱을 만들고 있습니다...",
+    buildingSubtitle:
+      "AI가 코드를 작성하고 자동 GnoVM 테스트를 실행 중입니다. 완료되면 실시간 미리보기가 자동으로 표시됩니다.",
   },
   inspect: {
     title: "Onyx 라이브 앱 탐색",

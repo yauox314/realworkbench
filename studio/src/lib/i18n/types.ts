@@ -52,6 +52,7 @@ export interface Dictionary {
     }[];
     applyFiles: string;
     filesApplied: string;
+    packagingFiles: string;
     toolRunning: string;
     toolDone: string;
     toolLabels: Record<string, string>;
@@ -115,6 +116,8 @@ export interface Dictionary {
     rendering: string;
     emptyHint: string;
     sourceNote: string;
+    buildingTitle: string;
+    buildingSubtitle: string;
   };
   inspect: {
     title: string;
