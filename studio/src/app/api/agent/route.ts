@@ -15,7 +15,7 @@ import { checkTieredAgentQuota } from "@/lib/agent/rateLimit";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
 import type { Locale } from "@/lib/i18n/types";
 
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 const RUNNER_URL = (process.env.GNO_RUNNER_URL || "http://localhost:8080").replace(/\/$/, "");
 const RUNNER_SECRET = (process.env.RUNNER_SHARED_SECRET || "").trim();
@@ -276,7 +276,7 @@ export async function POST(req: NextRequest) {
             const staticResult = runStaticCheck(targetPath, files);
             try {
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 14000);
+              const timer = setTimeout(() => controller.abort(), 22000);
               const res = await fetch(`${RUNNER_URL}/verify`, {
                 method: "POST",
                 headers: getRunnerHeaders(),
@@ -327,7 +327,7 @@ export async function POST(req: NextRequest) {
           execute: async ({ modulePath: targetPath, renderPath, files }) => {
             try {
               const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 14000);
+              const timer = setTimeout(() => controller.abort(), 22000);
               const res = await fetch(`${RUNNER_URL}/preview`, {
                 method: "POST",
                 headers: getRunnerHeaders(),

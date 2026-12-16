@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkEndpointRateLimit } from "@/lib/agent/rateLimit";
 import type { PackageFile } from "@/lib/gno/staticCheck";
 
+export const maxDuration = 30;
+
 const RUNNER_URL = (process.env.GNO_RUNNER_URL || "http://localhost:8080").replace(/\/$/, "");
 const RUNNER_SECRET = (process.env.RUNNER_SHARED_SECRET || "").trim();
 
@@ -30,7 +32,7 @@ export async function POST(req: NextRequest) {
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14000);
+      const timer = setTimeout(() => controller.abort(), 22000);
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (RUNNER_SECRET) headers["X-Runner-Secret"] = RUNNER_SECRET;
 
