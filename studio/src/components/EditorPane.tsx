@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import {
   AlertCircle,
@@ -17,6 +17,12 @@ import {
 import { useI18n } from "@/lib/i18n/context";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
 import { STARTER_TEMPLATES } from "@/lib/gno/templates";
+import { ResizeHandle } from "@/components/ResizeHandle";
+
+const FILES_WIDTH_KEY = "realmworkbench_files_width_v1";
+const DEFAULT_FILES_WIDTH = 200;
+const MIN_FILES_WIDTH = 140;
+const MAX_FILES_WIDTH = 420;
 
 export interface VerifyRunResult {
   mode: "gno-runner" | "static-fallback";
@@ -61,6 +67,34 @@ export function EditorPane({
   onOpenDeploy,
 }: EditorPaneProps) {
   const { t } = useI18n();
+  const [filesWidth, setFilesWidth] = useState<number>(DEFAULT_FILES_WIDTH);
+  const filesWidthRef = useRef<number>(DEFAULT_FILES_WIDTH);
+  const dragStartFilesWidthRef = useRef<number>(DEFAULT_FILES_WIDTH);
+
+  useEffect(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(FILES_WIDTH_KEY));
+      if (Number.isFinite(saved) && saved >= MIN_FILES_WIDTH && saved <= MAX_FILES_WIDTH) {
+        filesWidthRef.current = saved;
+        setFilesWidth(saved);
+      }
+    } catch {
+      // Ignore storage read errors.
+    }
+  }, []);
+
+  const clampFilesWidth = useCallback((w: number) => {
+    return Math.max(MIN_FILES_WIDTH, Math.min(MAX_FILES_WIDTH, Math.round(w)));
+  }, []);
+
+  const persistFilesWidth = useCallback((w: number) => {
+    try {
+      window.localStorage.setItem(FILES_WIDTH_KEY, String(w));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, []);
+
   const activeFile = files.find((f) => f.name === activeFileName) ?? files[0];
   const staticCheck = useMemo(() => runStaticCheck(modulePath, files), [modulePath, files]);
 
@@ -163,8 +197,11 @@ export function EditorPane({
 
       {/* Main Editor Area */}
       <div className="flex min-h-0 flex-1">
-        {/* File Tree */}
-        <aside className="flex w-48 shrink-0 flex-col border-r border-slate-800 bg-[#080d1a]">
+        {/* Resizable File Tree */}
+        <aside
+          style={{ width: `${filesWidth}px` }}
+          className="flex shrink-0 flex-col border-r border-slate-800 bg-[#080d1a]"
+        >
           <div className="flex items-center justify-between border-b border-slate-800/80 px-3 py-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {t.editor.filesHeader}
@@ -212,6 +249,33 @@ export function EditorPane({
             })}
           </div>
         </aside>
+
+        <ResizeHandle
+          ariaLabel="Resize file explorer panel"
+          className="flex"
+          onDragStart={() => {
+            dragStartFilesWidthRef.current = filesWidthRef.current;
+          }}
+          onDragMove={(deltaX) => {
+            const next = clampFilesWidth(dragStartFilesWidthRef.current + deltaX);
+            filesWidthRef.current = next;
+            setFilesWidth(next);
+          }}
+          onDragEnd={() => {
+            persistFilesWidth(filesWidthRef.current);
+          }}
+          onStep={(stepDelta) => {
+            const next = clampFilesWidth(filesWidthRef.current + stepDelta);
+            filesWidthRef.current = next;
+            setFilesWidth(next);
+            persistFilesWidth(next);
+          }}
+          onReset={() => {
+            filesWidthRef.current = DEFAULT_FILES_WIDTH;
+            setFilesWidth(DEFAULT_FILES_WIDTH);
+            persistFilesWidth(DEFAULT_FILES_WIDTH);
+          }}
+        />
 
         {/* Code Textarea */}
         <div className="flex min-w-0 flex-1 flex-col bg-[#060a12]">

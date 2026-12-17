@@ -28,6 +28,7 @@ import {
   saveProjects,
   type StoredMessage,
   type WorkspaceProject,
+  type WorkspaceSnapshot,
 } from "@/lib/projects/storage";
 import { Header } from "@/components/Header";
 import { HeroHome } from "@/components/HeroHome";
@@ -44,11 +45,15 @@ import { RpcTracerPane } from "@/components/RpcTracerPane";
 import { RegistryPane } from "@/components/RegistryPane";
 import { SettingsModal, type AISettings } from "@/components/SettingsModal";
 import { DeployModal } from "@/components/DeployModal";
+import { ResizeHandle } from "@/components/ResizeHandle";
 
 type ViewMode = "home" | "workspace";
 type ActiveTab = "preview" | "editor" | "inspect" | "tracer" | "registry";
 
 const SETTINGS_STORAGE_KEY = "realmworkbench_ai_settings";
+const CHAT_WIDTH_KEY = "realmworkbench_chat_width_v1";
+const DEFAULT_CHAT_WIDTH = 460;
+const MIN_CHAT_WIDTH = 300;
 
 const DEFAULT_SETTINGS: AISettings = {
   provider: "google",
@@ -63,6 +68,10 @@ export default function StudioPage() {
   const [viewMode, setViewMode] = useState<ViewMode>("home");
   const [mode, setMode] = useState<AgentMode>("build");
   const [activeTab, setActiveTab] = useState<ActiveTab>("preview");
+  const [chatWidth, setChatWidth] = useState<number>(DEFAULT_CHAT_WIDTH);
+  const chatWidthRef = useRef<number>(DEFAULT_CHAT_WIDTH);
+  const dragStartChatWidthRef = useRef<number>(DEFAULT_CHAT_WIDTH);
+  const mainRef = useRef<HTMLElement | null>(null);
   const [devMenuOpen, setDevMenuOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
 
@@ -116,8 +125,51 @@ export default function StudioPage() {
 
     const loaded = loadProjects();
     setProjects(loaded);
+
+    try {
+      const savedWidth = Number(window.localStorage.getItem(CHAT_WIDTH_KEY));
+      const initialW =
+        Number.isFinite(savedWidth) && savedWidth >= MIN_CHAT_WIDTH
+          ? savedWidth
+          : window.innerWidth >= 1600
+          ? 500
+          : DEFAULT_CHAT_WIDTH;
+      chatWidthRef.current = initialW;
+      setChatWidth(initialW);
+    } catch {
+      // Ignore storage read errors.
+    }
+
     hydratedRef.current = true;
   }, []);
+
+  const clampChatWidth = useCallback((w: number) => {
+    const containerWidth =
+      mainRef.current?.clientWidth ||
+      (typeof window !== "undefined" ? window.innerWidth : 1280);
+    const maxWidth = Math.max(420, Math.round(containerWidth * 0.72));
+    return Math.max(MIN_CHAT_WIDTH, Math.min(maxWidth, Math.round(w)));
+  }, []);
+
+  const persistChatWidth = useCallback((w: number) => {
+    try {
+      window.localStorage.setItem(CHAT_WIDTH_KEY, String(w));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      setChatWidth((prev) => {
+        const clamped = clampChatWidth(prev);
+        chatWidthRef.current = clamped;
+        return clamped;
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [clampChatWidth]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
@@ -338,6 +390,31 @@ export default function StudioPage() {
     [updateActiveProject]
   );
 
+  const handleRestoreCheckpoint = useCallback(
+    (snapshot: WorkspaceSnapshot | null, remainingMessages: StoredMessage[]) => {
+      const nextModulePath = snapshot?.modulePath || "gno.land/r/demo/workbench_app";
+      const nextFiles = snapshot ? snapshot.files.map((f) => ({ ...f })) : [];
+      const primary = nextFiles.find(
+        (f) => f.name.endsWith(".gno") && !f.name.endsWith("_test.gno")
+      );
+      setModulePath(nextModulePath);
+      setFiles(nextFiles);
+      setActiveFileName(primary?.name || nextFiles[0]?.name || "");
+      setVerifyResult(null);
+      updateActiveProject((proj) => ({
+        ...proj,
+        modulePath: nextModulePath,
+        files: nextFiles,
+        messages: remainingMessages,
+      }));
+      if (nextFiles.length > 0) {
+        setAutoRenderKey((k) => k + 1);
+        void runVerifyForBundle(nextModulePath, nextFiles);
+      }
+    },
+    [runVerifyForBundle, updateActiveProject]
+  );
+
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;
   const isDevTab = activeTab === "inspect" || activeTab === "tracer" || activeTab === "registry";
 
@@ -378,9 +455,13 @@ export default function StudioPage() {
           onOpenExplore={handleOpenDevTools}
         />
       ) : (
-        <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[370px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]">
-          {/* Left: AI Builder Chat */}
-          <section className="min-h-0 overflow-hidden">
+        <main
+          ref={mainRef}
+          style={{ "--chat-width": `${chatWidth}px` } as React.CSSProperties}
+          className="flex min-h-0 flex-1 flex-col lg:flex-row"
+        >
+          {/* Left: Resizable AI Builder Chat */}
+          <section className="min-h-0 flex-1 overflow-hidden lg:flex-none lg:w-[var(--chat-width)]">
             <AgentChatPane
               key={activeProject?.id || "ephemeral"}
               projectId={activeProject?.id || "ephemeral"}
@@ -394,6 +475,7 @@ export default function StudioPage() {
               pendingPrompt={pendingPrompt}
               onPromptConsumed={() => setPendingPrompt(null)}
               onMessagesSync={handleMessagesSync}
+              onRestoreCheckpoint={handleRestoreCheckpoint}
               onApplyFiles={handleApplyAgentFiles}
               onBusyChange={setAgentBusy}
               onConnectWallet={handleConnectWallet}
@@ -401,8 +483,36 @@ export default function StudioPage() {
             />
           </section>
 
+          <ResizeHandle
+            ariaLabel="Resize AI Builder panel"
+            className="hidden lg:flex"
+            onDragStart={() => {
+              dragStartChatWidthRef.current = chatWidthRef.current;
+            }}
+            onDragMove={(deltaX) => {
+              const next = clampChatWidth(dragStartChatWidthRef.current + deltaX);
+              chatWidthRef.current = next;
+              setChatWidth(next);
+            }}
+            onDragEnd={() => {
+              persistChatWidth(chatWidthRef.current);
+            }}
+            onStep={(stepDelta) => {
+              const next = clampChatWidth(chatWidthRef.current + stepDelta);
+              chatWidthRef.current = next;
+              setChatWidth(next);
+              persistChatWidth(next);
+            }}
+            onReset={() => {
+              const next = clampChatWidth(DEFAULT_CHAT_WIDTH);
+              chatWidthRef.current = next;
+              setChatWidth(next);
+              persistChatWidth(next);
+            }}
+          />
+
           {/* Right: Clean Preview / Code + Compact Dev Tools Menu */}
-          <section className="flex min-h-0 flex-col overflow-hidden">
+          <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0b1120] px-3 py-2">
               <div className="flex items-center gap-2">
                 {/* Primary 2-tab Segmented Control */}

@@ -59,6 +59,8 @@ export interface Dictionary {
     demoNotice: string;
     byokActive: string;
     errorPrefix: string;
+    undoToHere: string;
+    undoRestored: string;
   };
   projects: {
     title: string;

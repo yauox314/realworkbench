@@ -105,6 +105,8 @@ export const en: Dictionary = {
     demoNotice: "Guest · 5/day free (Connect Wallet for 20/day)",
     byokActive: "BYOK · Unlimited",
     errorPrefix: "Error",
+    undoToHere: "Undo to this point",
+    undoRestored: "Restored code & prompt to this point.",
   },
   projects: {
     title: "Your Projects",

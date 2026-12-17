@@ -1,10 +1,16 @@
 import type { PackageFile } from "@/lib/gno/staticCheck";
 import { STARTER_TEMPLATES, type StarterTemplate } from "@/lib/gno/templates";
 
+export interface WorkspaceSnapshot {
+  modulePath: string;
+  files: PackageFile[];
+}
+
 export interface StoredMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  snapshotBefore?: WorkspaceSnapshot;
 }
 
 export interface WorkspaceProject {

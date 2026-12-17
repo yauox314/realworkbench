@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   FolderInput,
   Loader2,
+  RotateCcw,
   Send,
   Sparkles,
   Square,
@@ -15,7 +16,7 @@ import {
 import { useI18n } from "@/lib/i18n/context";
 import type { AgentMode } from "@/lib/agent/prompts";
 import type { PackageFile } from "@/lib/gno/staticCheck";
-import type { StoredMessage } from "@/lib/projects/storage";
+import type { StoredMessage, WorkspaceSnapshot } from "@/lib/projects/storage";
 import type { AISettings } from "./SettingsModal";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
@@ -47,6 +48,10 @@ interface AgentChatPaneProps {
   pendingPrompt: PendingPrompt | null;
   onPromptConsumed: () => void;
   onMessagesSync: (messages: StoredMessage[]) => void;
+  onRestoreCheckpoint?: (
+    snapshot: WorkspaceSnapshot | null,
+    remainingMessages: StoredMessage[]
+  ) => void;
   onApplyFiles: (bundle: ExtractedBundle, options?: { autoPreview?: boolean }) => void;
   onBusyChange?: (busy: boolean) => void;
   onConnectWallet?: () => void;
@@ -158,6 +163,7 @@ export function AgentChatPane({
   pendingPrompt,
   onPromptConsumed,
   onMessagesSync,
+  onRestoreCheckpoint,
   onApplyFiles,
   onBusyChange,
   onConnectWallet,
@@ -166,10 +172,20 @@ export function AgentChatPane({
   const { locale, t } = useI18n();
   const [appliedMessageIds, setAppliedMessageIds] = useState<Record<string, boolean>>({});
   const [quotaInfo, setQuotaInfo] = useState<QuotaBannerState | null>(null);
+  const [undoNotice, setUndoNotice] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastConsumedPromptIdRef = useRef<string | null>(null);
   const lastAutoAppliedMsgIdRef = useRef<string | null>(null);
   const lastSyncedSigRef = useRef<string>("");
+  const pendingSnapshotRef = useRef<WorkspaceSnapshot | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snapshotsByMsgIdRef = useRef<Record<string, WorkspaceSnapshot>>(
+    Object.fromEntries(
+      initialMessages
+        .filter((m) => m.role === "user" && Boolean(m.snapshotBefore))
+        .map((m) => [m.id, m.snapshotBefore as WorkspaceSnapshot])
+    )
+  );
 
   const requestHeaders: Record<string, string> = {};
   if (aiSettings.apiKey.trim()) {
@@ -181,7 +197,9 @@ export function AgentChatPane({
 
   const {
     messages,
+    setMessages,
     input,
+    setInput,
     handleInputChange,
     handleSubmit,
     append,
@@ -221,14 +239,37 @@ export function AgentChatPane({
     onBusyChange?.(isBusy);
   }, [isBusy, onBusyChange]);
 
+  const captureCurrentSnapshot = (): WorkspaceSnapshot => ({
+    modulePath,
+    files: files.map((f) => ({ ...f })),
+  });
+
   // Consume initial prompt submitted from HeroHome exactly once (StrictMode-safe).
   useEffect(() => {
     if (!pendingPrompt) return;
     if (lastConsumedPromptIdRef.current === pendingPrompt.id) return;
     lastConsumedPromptIdRef.current = pendingPrompt.id;
+    pendingSnapshotRef.current = {
+      modulePath,
+      files: files.map((f) => ({ ...f })),
+    };
     onPromptConsumed();
     void append({ role: "user", content: pendingPrompt.text });
-  }, [pendingPrompt, append, onPromptConsumed]);
+  }, [pendingPrompt, append, onPromptConsumed, modulePath, files]);
+
+  // Attach pre-prompt workspace snapshots to newly added user messages.
+  useEffect(() => {
+    for (const m of messages) {
+      if (m.role !== "user") continue;
+      if (!snapshotsByMsgIdRef.current[m.id]) {
+        snapshotsByMsgIdRef.current[m.id] = pendingSnapshotRef.current ?? {
+          modulePath,
+          files: files.map((f) => ({ ...f })),
+        };
+        pendingSnapshotRef.current = null;
+      }
+    }
+  }, [messages, modulePath, files]);
 
   // Persist conversation history back to the active WorkspaceProject when a turn finishes.
   useEffect(() => {
@@ -239,6 +280,9 @@ export function AgentChatPane({
         id: m.id,
         role: m.role as "user" | "assistant",
         content: m.content || "",
+        ...(m.role === "user" && snapshotsByMsgIdRef.current[m.id]
+          ? { snapshotBefore: snapshotsByMsgIdRef.current[m.id] }
+          : {}),
       }));
     const sig = cleaned.map((m) => `${m.id}:${m.content.length}`).join("|");
     if (sig && sig !== lastSyncedSigRef.current) {
@@ -271,7 +315,66 @@ export function AgentChatPane({
 
   const handleQuickPrompt = async (prompt: string) => {
     if (isBusy) return;
+    pendingSnapshotRef.current = captureCurrentSnapshot();
     await append({ role: "user", content: prompt });
+  };
+
+  const handleFormSubmit = (e?: React.FormEvent<HTMLFormElement>) => {
+    if (e) e.preventDefault();
+    if (isBusy || !input.trim()) return;
+    pendingSnapshotRef.current = captureCurrentSnapshot();
+    handleSubmit(e);
+  };
+
+  const handleUndoToIndex = (targetIndex: number) => {
+    if (isBusy) return;
+    const targetMsg = messages[targetIndex];
+    if (!targetMsg || targetMsg.role !== "user") return;
+
+    const remaining = messages.slice(0, targetIndex);
+    let snapshot: WorkspaceSnapshot | null = snapshotsByMsgIdRef.current[targetMsg.id] ?? null;
+    if (!snapshot) {
+      for (let i = remaining.length - 1; i >= 0; i--) {
+        const rm = remaining[i];
+        if (rm.role !== "assistant") continue;
+        const found = extractFileBundle(rm.content || "") || extractVerifiedToolBundle(rm.parts);
+        if (found) {
+          snapshot = { modulePath: found.modulePath, files: found.files };
+          break;
+        }
+      }
+    }
+
+    for (const removed of messages.slice(targetIndex)) {
+      delete snapshotsByMsgIdRef.current[removed.id];
+    }
+
+    const lastRemainingAssistant = [...remaining]
+      .reverse()
+      .find((m) => m.role === "assistant");
+    lastAutoAppliedMsgIdRef.current = lastRemainingAssistant?.id ?? null;
+
+    const remainingStored: StoredMessage[] = remaining
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => ({
+        id: m.id,
+        role: m.role as "user" | "assistant",
+        content: m.content || "",
+        ...(m.role === "user" && snapshotsByMsgIdRef.current[m.id]
+          ? { snapshotBefore: snapshotsByMsgIdRef.current[m.id] }
+          : {}),
+      }));
+    lastSyncedSigRef.current = remainingStored
+      .map((m) => `${m.id}:${m.content.length}`)
+      .join("|");
+
+    setMessages(remaining);
+    setInput(targetMsg.content || "");
+    onRestoreCheckpoint?.(snapshot, remainingStored);
+
+    setUndoNotice(true);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => setUndoNotice(false), 3500);
   };
 
   const applyBundleForMessage = (msgId: string, bundle: ExtractedBundle) => {
@@ -355,7 +458,7 @@ export function AgentChatPane({
           </div>
         )}
 
-        {messages.map((m) => {
+        {messages.map((m, msgIndex) => {
           const isUser = m.role === "user";
           const rawText = m.content || "";
           const bundle = !isUser
@@ -375,9 +478,23 @@ export function AgentChatPane({
                   : "mr-1 border-slate-800 bg-slate-900/70 text-slate-200"
               }`}
             >
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                {!isUser && <Bot className="h-3.5 w-3.5 text-sky-400" />}
-                <span>{isUser ? "You" : t.agent.title}</span>
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400">
+                <span className="flex items-center gap-1.5">
+                  {!isUser && <Bot className="h-3.5 w-3.5 text-sky-400" />}
+                  <span>{isUser ? "You" : t.agent.title}</span>
+                </span>
+                {isUser && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleUndoToIndex(msgIndex)}
+                    title={t.agent.undoToHere}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 transition hover:bg-sky-500/20 hover:text-sky-300 disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>{t.agent.undoToHere}</span>
+                  </button>
+                )}
               </div>
 
               {/* Human-Friendly Tool Step Cards */}
@@ -529,8 +646,15 @@ export function AgentChatPane({
           })()}
       </div>
 
+      {undoNotice && (
+        <div className="mx-3 mt-1 flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-300">
+          <RotateCcw className="h-3 w-3 shrink-0" />
+          <span>{t.agent.undoRestored}</span>
+        </div>
+      )}
+
       {/* Prompt Form */}
-      <form onSubmit={handleSubmit} className="border-t border-slate-800/80 p-3">
+      <form onSubmit={handleFormSubmit} className="border-t border-slate-800/80 p-3">
         <div className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-2 focus-within:border-sky-500">
           <textarea
             rows={2}
@@ -540,7 +664,7 @@ export function AgentChatPane({
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 if (!isBusy && input.trim()) {
-                  handleSubmit();
+                  handleFormSubmit();
                 }
               }
             }}

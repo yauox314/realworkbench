@@ -105,6 +105,8 @@ export const ko: Dictionary = {
     demoNotice: "게스트 · 일 5회 무료 (지갑 연결 시 일 20회)",
     byokActive: "BYOK · 무제한",
     errorPrefix: "오류",
+    undoToHere: "이 시점으로 되돌리기",
+    undoRestored: "이 시점의 코드와 프롬프트로 되돌렸습니다.",
   },
   projects: {
     title: "내 프로젝트",
