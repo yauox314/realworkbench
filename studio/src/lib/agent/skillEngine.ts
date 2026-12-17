@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentMode } from "./prompts";
 import type { ChainProfile } from "./chainProfile";
+import type { UserExpertiseProfile } from "./userProfile";
 
 export type SkillLayer = "always" | "auto" | "on-demand";
 export type SkillSource = "local" | "remote";
@@ -50,7 +51,7 @@ const DEFAULT_CACHE_TTL_MS = 600_000;
 const REMOTE_TIMEOUT_MS = 4000;
 const MAX_REMOTE_SKILLS = 30;
 const MAX_SKILL_BODY_CHARS = 24_576;
-const MAX_AUTO_SKILLS = 4;
+const MAX_AUTO_SKILLS = 5;
 const MAX_AUTO_SKILL_CHARS = 18_000;
 
 interface RemoteCacheState {
@@ -349,7 +350,8 @@ function scoreAutoSkill(
   latestLower: string,
   historyLower: string,
   mode: AgentMode,
-  hasExistingFiles: boolean
+  hasExistingFiles: boolean,
+  userExpertise?: UserExpertiseProfile
 ): number {
   let score = 0;
   const matchedTags = new Set<string>();
@@ -378,6 +380,10 @@ function scoreAutoSkill(
 
   if (skill.id === "gnoweb-render-txlink" && mode === "build" && !hasExistingFiles && latestLower.length > 18) {
     score += 2;
+  }
+
+  if (skill.id === "senior-protocol-architect" && userExpertise?.level === "lead") {
+    score += 3;
   }
 
   return score;
@@ -465,11 +471,15 @@ export async function selectSkillsForRequest(params: {
   mode: AgentMode;
   hasExistingFiles: boolean;
   chainProfile?: ChainProfile;
+  userExpertise?: UserExpertiseProfile;
 }): Promise<SkillSelectionResult> {
   const { skills } = await getSkillCatalog({ chainProfile: params.chainProfile });
 
   const alwaysSkills = skills.filter((s) => s.layer === "always");
-  const alwaysIds = new Set(alwaysSkills.map((s) => s.id));
+  const skipIds = new Set(alwaysSkills.map((s) => s.id));
+  if (!params.userExpertise || params.userExpertise.level === "non-tech" || params.userExpertise.level === "junior") {
+    skipIds.add("senior-protocol-architect");
+  }
   const candidateAuto = skills.filter((s) => s.layer === "auto");
 
   const latestLower = (params.prompt || "").toLowerCase();
@@ -478,23 +488,29 @@ export async function selectSkillsForRequest(params: {
   const scored = candidateAuto
     .map((skill) => ({
       skill,
-      score: scoreAutoSkill(skill, latestLower, historyLower, params.mode, params.hasExistingFiles),
+      score: scoreAutoSkill(
+        skill,
+        latestLower,
+        historyLower,
+        params.mode,
+        params.hasExistingFiles,
+        params.userExpertise
+      ),
     }))
-    .filter((entry) => entry.score > 0)
+    .filter((entry) => entry.score > 0 && !skipIds.has(entry.skill.id))
     .sort((a, b) => {
+      // Prioritize matched domain skills ahead of lifecycle skills so domain security/math deps never get crowded out
+      const aDomain = a.skill.axis === "domain" && a.score >= 3 ? 1 : 0;
+      const bDomain = b.skill.axis === "domain" && b.score >= 3 ? 1 : 0;
+      if (bDomain !== aDomain) return bDomain - aDomain;
       if (b.score !== a.score) return b.score - a.score;
-      // On equal score, prioritize domain skills so domain dependencies resolve cleanly
-      if (a.skill.axis !== b.skill.axis) {
-        if (a.skill.axis === "domain") return -1;
-        if (b.skill.axis === "domain") return 1;
-      }
       return b.skill.priority - a.skill.priority;
     });
 
   const autoSkills = resolveDependencyBundle({
     seeds: scored.map((entry) => entry.skill),
     allSkills: skills,
-    skipIds: alwaysIds,
+    skipIds,
     maxSkills: MAX_AUTO_SKILLS,
     maxChars: MAX_AUTO_SKILL_CHARS,
   });

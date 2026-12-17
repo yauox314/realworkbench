@@ -12,6 +12,7 @@ import {
 } from "@/lib/agent/geminiFetch";
 import { resolveModelCandidates, type AIProvider } from "@/lib/agent/modelDiscovery";
 import { getSkillBundleByTagsOrIds, getSkillById, selectSkillsForRequest } from "@/lib/agent/skillEngine";
+import { inferUserExpertise } from "@/lib/agent/userProfile";
 import { checkTieredAgentQuota } from "@/lib/agent/rateLimit";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
 import type { Locale } from "@/lib/i18n/types";
@@ -203,11 +204,11 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const recentUserMessages = messages
-      .slice(0, -1)
+    const allUserMessages = messages
       .filter((m: { role?: unknown; content?: unknown }) => m?.role === "user" && typeof m.content === "string")
-      .slice(-4)
       .map((m: { content: string }) => m.content);
+    const recentUserMessages = allUserMessages.slice(0, -1).slice(-4);
+    const userExpertise = inferUserExpertise(allUserMessages);
 
     const [{ model, resolvedModel }, chainProfile] = await Promise.all([
       selectModel(provider, requestedModel, byokKey),
@@ -220,6 +221,7 @@ export async function POST(req: NextRequest) {
       mode,
       hasExistingFiles: workspaceFiles.length > 0,
       chainProfile,
+      userExpertise,
     });
 
     const system = buildSystemPrompt({
@@ -231,6 +233,7 @@ export async function POST(req: NextRequest) {
       autoSkills: skillPlan.autoSkills,
       catalogIndex: skillPlan.catalogIndex,
       chainProfile,
+      userExpertise,
     });
 
     const result = streamText({
@@ -382,6 +385,7 @@ export async function POST(req: NextRequest) {
       headers: {
         "X-Resolved-Model": resolvedModel,
         "X-Chain-Id": chainProfile.chainId,
+        "X-User-Level": userExpertise.level,
         "X-Active-Skills": skillPlan.activeSkills.map((s) => s.id).join(","),
         "X-Quota-Tier": quota.tier,
         "X-Quota-Remaining": String(quota.remaining),

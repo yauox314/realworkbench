@@ -17,6 +17,13 @@ export {
   type SkillRegistrySnapshot,
 } from "./skillEngine";
 
+export {
+  inferUserExpertise,
+  formatUserExpertiseContext,
+  type UserExpertiseLevel,
+  type UserExpertiseProfile,
+} from "./userProfile";
+
 export type SkillTopic = string;
 
 /**

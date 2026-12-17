@@ -3,6 +3,7 @@ import type { PackageFile } from "../gno/staticCheck";
 import { formatChainProfileContext, type ChainProfile } from "./chainProfile";
 import type { SkillDefinition } from "./skillEngine";
 import { loadGnoSkill } from "./skills";
+import { formatUserExpertiseContext, type UserExpertiseProfile } from "./userProfile";
 
 export type AgentMode = "plan" | "build";
 
@@ -51,6 +52,7 @@ export function buildSystemPrompt(params: {
   autoSkills?: SkillDefinition[];
   catalogIndex?: string;
   chainProfile?: ChainProfile;
+  userExpertise?: UserExpertiseProfile;
 }): string {
   const baseBody =
     params.alwaysSkills && params.alwaysSkills.length > 0
@@ -61,6 +63,10 @@ export function buildSystemPrompt(params: {
 
   const chainContext = params.chainProfile
     ? formatChainProfileContext(params.chainProfile)
+    : "";
+
+  const expertiseContext = params.userExpertise
+    ? formatUserExpertiseContext(params.userExpertise)
     : "";
 
   const autoSection = params.autoSkills?.length
@@ -91,6 +97,7 @@ export function buildSystemPrompt(params: {
   return [
     baseBody,
     chainContext,
+    expertiseContext,
     autoSection,
     catalogSection,
     "---",
