@@ -1,0 +1,62 @@
+name: CI Verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  studio-verify:
+    name: Studio & Skill Engine
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+
+      - name: Validate Dynamic Skill Pack
+        working-directory: .
+        run: node scripts/validate-skills.mjs
+
+      - name: Install Studio dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Production Next.js build
+        run: npm run build
+
+  runner-verify:
+    name: Go Verify Runner
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: false
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go build
+        run: go build -o /tmp/realmworkbench-runner ./...

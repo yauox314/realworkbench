@@ -5,12 +5,13 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
 import { buildSystemPrompt, type AgentMode } from "@/lib/agent/prompts";
+import { getLiveChainProfile } from "@/lib/agent/chainProfile";
 import {
   createGeminiThoughtSignatureFetch,
   createJsonModelFailoverFetch,
 } from "@/lib/agent/geminiFetch";
 import { resolveModelCandidates, type AIProvider } from "@/lib/agent/modelDiscovery";
-import { loadGnoSkill, type SkillTopic } from "@/lib/agent/skills";
+import { getSkillById, selectSkillsForRequest } from "@/lib/agent/skillEngine";
 import { checkTieredAgentQuota } from "@/lib/agent/rateLimit";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
 import type { Locale } from "@/lib/i18n/types";
@@ -202,12 +203,34 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const { model, resolvedModel } = await selectModel(provider, requestedModel, byokKey);
+    const recentUserMessages = messages
+      .slice(0, -1)
+      .filter((m: { role?: unknown; content?: unknown }) => m?.role === "user" && typeof m.content === "string")
+      .slice(-4)
+      .map((m: { content: string }) => m.content);
+
+    const [{ model, resolvedModel }, chainProfile] = await Promise.all([
+      selectModel(provider, requestedModel, byokKey),
+      getLiveChainProfile(),
+    ]);
+
+    const skillPlan = await selectSkillsForRequest({
+      prompt: latestContent,
+      recentUserMessages,
+      mode,
+      hasExistingFiles: workspaceFiles.length > 0,
+      chainProfile,
+    });
+
     const system = buildSystemPrompt({
       mode,
       locale,
       modulePath,
       files: workspaceFiles,
+      alwaysSkills: skillPlan.alwaysSkills,
+      autoSkills: skillPlan.autoSkills,
+      catalogIndex: skillPlan.catalogIndex,
+      chainProfile,
     });
 
     const result = streamText({
@@ -219,21 +242,14 @@ export async function POST(req: NextRequest) {
       tools: {
         load_gno_skill: tool({
           description:
-            "Load an Onyx 2026 Gno.land skill reference guide before writing smart contract code.",
+            "Load any specialized Gno.land skill guide by ID from the Dynamic Skill Catalog Index.",
           parameters: z.object({
-            topic: z.enum([
-              "core-guardrails",
-              "interrealm-security",
-              "gnoweb-render-txlink",
-              "tokens-and-banker",
-              "golden-examples",
-            ]),
+            topic: z
+              .string()
+              .describe("Skill ID from the Dynamic Skill Catalog Index (e.g. golden-examples, tokens-and-banker)."),
           }),
           execute: async ({ topic }) => {
-            return {
-              topic,
-              content: loadGnoSkill(topic as SkillTopic),
-            };
+            return await getSkillById(topic, chainProfile);
           },
         }),
         inspect_onyx_realm: tool({
@@ -354,6 +370,8 @@ export async function POST(req: NextRequest) {
     return result.toDataStreamResponse({
       headers: {
         "X-Resolved-Model": resolvedModel,
+        "X-Chain-Id": chainProfile.chainId,
+        "X-Active-Skills": skillPlan.activeSkills.map((s) => s.id).join(","),
         "X-Quota-Tier": quota.tier,
         "X-Quota-Remaining": String(quota.remaining),
         "X-Quota-Limit": String(quota.limit),

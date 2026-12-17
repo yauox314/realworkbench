@@ -22,6 +22,7 @@ runner/runner
 
 # Logs & OS files
 *.log
+*.mp4
 npm-debug.log*
 .DS_Store
 Thumbs.db

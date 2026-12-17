@@ -1,3 +1,13 @@
+---
+id: golden-examples
+title: Verified Onyx 2026 Golden Reference Realms
+version: 2.0.0
+layer: on-demand
+priority: 70
+chains: onyx-1, gno-0.9
+summary: Complete compilable Gno 0.9 reference realms (Guestbook, Vault, Voting) with verified tests.
+triggers: example, template, starter, sample, reference, boilerplate, 예시, 템플릿
+---
 # Golden Verified Onyx 2026 Examples
 
 ## Example 1: Self-Contained Guestbook Realm (`gnomod.toml` + `guestbook.gno` + `guestbook_test.gno`)

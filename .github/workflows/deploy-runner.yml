@@ -1,0 +1,55 @@
+name: Deploy Cloud Run Runner
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "runner/**"
+      - ".github/workflows/deploy-runner.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy Gno Runner to Cloud Run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check GCP credentials configuration
+        id: creds
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          if [ -n "$GCP_PROJECT_ID" ] && [ -n "$GCP_SA_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Cloud Run auto-deploy skipped"
+              echo "Add repository secrets \`GCP_PROJECT_ID\` and \`GCP_SA_KEY\` (or use Cloud Run's native GitHub trigger) to enable automatic runner deployment on push."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Authenticate to Google Cloud
+        if: steps.creds.outputs.configured == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup Cloud SDK
+        if: steps.creds.outputs.configured == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Deploy runner to Cloud Run (us-east1)
+        if: steps.creds.outputs.configured == 'true'
+        run: |
+          gcloud run deploy realmworkbench-runner \
+            --source ./runner \
+            --region us-east1 \
+            --allow-unauthenticated \
+            --quiet

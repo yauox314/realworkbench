@@ -387,7 +387,13 @@ export function AgentChatPane({
                     if (part.type !== "tool-invocation") return null;
                     const inv = part.toolInvocation;
                     const done = inv.state === "result";
-                    const friendlyLabel = t.agent.toolLabels[inv.toolName] || inv.toolName;
+                    const baseLabel = t.agent.toolLabels[inv.toolName] || inv.toolName;
+                    const rawTopic =
+                      inv.toolName === "load_gno_skill" &&
+                      typeof (inv as { args?: { topic?: unknown } }).args?.topic === "string"
+                        ? (inv as { args: { topic: string } }).args.topic.trim()
+                        : "";
+                    const friendlyLabel = rawTopic ? `${baseLabel} · ${rawTopic}` : baseLabel;
                     const passBadge =
                       done &&
                       inv.toolName === "verify_gno_package" &&

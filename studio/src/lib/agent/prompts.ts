@@ -1,5 +1,7 @@
 import type { Locale } from "../i18n/types";
 import type { PackageFile } from "../gno/staticCheck";
+import { formatChainProfileContext, type ChainProfile } from "./chainProfile";
+import type { SkillDefinition } from "./skillEngine";
 import { loadGnoSkill } from "./skills";
 
 export type AgentMode = "plan" | "build";
@@ -32,13 +34,50 @@ function formatWorkspaceFiles(files: PackageFile[]): string {
   return sections.join("\n\n");
 }
 
+function formatSkillSections(title: string, skills: SkillDefinition[]): string {
+  if (skills.length === 0) return "";
+  const blocks = skills.map(
+    (s) => `## [Skill: ${s.id} · v${s.version} (${s.source})]\n${s.body}`
+  );
+  return [`# ${title}`, "", ...blocks].join("\n\n");
+}
+
 export function buildSystemPrompt(params: {
   mode: AgentMode;
   locale: Locale;
   modulePath: string;
   files: PackageFile[];
+  alwaysSkills?: SkillDefinition[];
+  autoSkills?: SkillDefinition[];
+  catalogIndex?: string;
+  chainProfile?: ChainProfile;
 }): string {
-  const coreGuardrails = loadGnoSkill("core-guardrails");
+  const baseBody =
+    params.alwaysSkills && params.alwaysSkills.length > 0
+      ? params.alwaysSkills.map((s) => s.body).join("\n\n---\n\n")
+      : [loadGnoSkill("core-guardrails"), loadGnoSkill("product-architect")]
+          .filter(Boolean)
+          .join("\n\n---\n\n");
+
+  const chainContext = params.chainProfile
+    ? formatChainProfileContext(params.chainProfile)
+    : "";
+
+  const autoSection = params.autoSkills?.length
+    ? formatSkillSections(
+        "Auto-Activated Domain Skills (Already Loaded — Apply Directly)",
+        params.autoSkills
+      )
+    : "";
+
+  const catalogSection = params.catalogIndex
+    ? [
+        "## Dynamic Skill Catalog Index (On-Demand via `load_gno_skill`)",
+        "The skills below are available if you need specialized patterns not yet loaded above:",
+        params.catalogIndex,
+      ].join("\n")
+    : "";
+
   const localeInstruction =
     params.locale === "ko"
       ? "Match the user's message language for conversational explanations (defaulting to Korean / 한국어), while keeping ALL generated Gno code, comments, identifiers, test names, and file contents strictly in English."
@@ -46,17 +85,21 @@ export function buildSystemPrompt(params: {
 
   const modeInstruction =
     params.mode === "plan"
-      ? "CURRENT MODE: PLAN. Do NOT emit a final ```realmworkbench-files``` bundle unless the user explicitly switches to Build. Focus on architecture, state model, crossing security boundaries, Render() routes, and test plan. Answer general questions directly without calling tools unless inspecting a live Onyx path."
+      ? "CURRENT MODE: PLAN. Do NOT emit a final ```realmworkbench-files``` bundle unless the user explicitly switches to Build. Focus on product flow, architecture, state model, crossing security boundaries, Render() routes, and test plan. Answer general questions directly without calling tools unless inspecting a live Onyx path."
       : "CURRENT MODE: BUILD. If the user is asking a general/informational question (such as what apps can be built or how Gno works), answer directly in 1 response WITHOUT calling tools or emitting a file bundle. When the user asks to build, create, or modify an app/realm, write clean Gno code + unit tests, call verify_gno_package (auto-repairing any errors), and conclude with a ```realmworkbench-files``` JSON block.";
 
   return [
-    coreGuardrails,
-    "",
+    baseBody,
+    chainContext,
+    autoSection,
+    catalogSection,
     "---",
     localeInstruction,
     modeInstruction,
     "",
     `Active workspace module path: ${params.modulePath}`,
     formatWorkspaceFiles(params.files),
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

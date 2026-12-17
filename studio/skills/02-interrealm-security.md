@@ -1,3 +1,13 @@
+---
+id: interrealm-security
+title: Interrealm Security & Testing Patterns
+version: 2.0.0
+layer: auto
+priority: 90
+chains: onyx-1, gno-0.9
+summary: Crossing provenance, AssertOriginCall boundaries, deterministic storage, and adversarial revive() tests.
+triggers: security, auth, admin, owner, role, permission, vault, escrow, dao, governance, withdraw, transfer, multisig, audit, attack, panic, crossing, access, 보안, 권한, 관리자, 검증
+---
 # Interrealm Security & Testing Patterns (Gno 0.9 / Onyx)
 
 ## 1. Crossing Functions & Caller Provenance
@@ -14,8 +24,8 @@
 
 ## 2. Deterministic Storage & Overflow Safety
 - Store ordered IDs or keys in a slice (`[]string` or `[]int`) alongside a lookup `map[string]T` (or `gno.land/p/nt/avl`), and always iterate the ordered slice when building `Render()` output or JSON snapshots.
-- Validate all numeric inputs (`amount > 0`, `duration > 0`, bounded string lengths) and check `int64` arithmetic before multiplying or adding balances/heights.
-- Never silently ignore errors or leave partial state mutations before a `panic`. Validate everything up front, then update state atomically.
+- Validate all numeric inputs (`amount > 0`, `duration > 0`, bounded string lengths) and check `int64` arithmetic against overflow before multiplying or adding balances/heights.
+- Never silently ignore errors or leave partial state mutations before a `panic`. Validate everything up front, update state atomically BEFORE external calls or coin transfers, and guard against empty slices or zero totals.
 
 ## 3. Unit & Adversarial Testing in `*_test.gno`
 - For pure package (`p/`) tests: `func TestValidation(t *testing.T)`.
@@ -37,3 +47,6 @@
       }
   }
   ```
+- Always include at least:
+  1. Happy-path state + `Render()` verification test.
+  2. Adversarial test (`revive(...)`) confirming unauthorized caller, invalid input, or insufficient balance panics cleanly without corrupting state.

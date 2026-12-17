@@ -1,3 +1,13 @@
+---
+id: tokens-and-banker
+title: Tokens, Balances & chain/banker on Onyx
+version: 2.0.0
+layer: auto
+priority: 88
+chains: onyx-1, gno-0.9
+summary: Safe ugnot deposits via chain/runtime/unsafe, 2-arg banker.NewBanker payouts, and IssueCoins unit tests.
+triggers: token, coin, ugnot, gnot, banker, balance, pay, payment, tip, donate, donation, fund, crowdfund, vault, piggy, savings, escrow, bounty, prize, reward, deposit, withdraw, treasury, split, expense, fee, stake, buy, sell, shop, raffle, 토큰, 결제, 기부, 펀드, 금고, 후원
+---
 # Tokens, Balances, and chain/banker on Onyx
 
 ## 1. Receiving & Inspecting Sent `ugnot`
@@ -46,7 +56,7 @@ func Withdraw(cur realm, amount int64) {
         panic("insufficient balance")
     }
 
-    // Update state BEFORE sending coins
+    // Update state BEFORE sending coins (Checks-Effects-Interactions)
     balances[caller] = bal - amount
 
     realmAddr := cur.Address()
@@ -55,8 +65,9 @@ func Withdraw(cur realm, amount int64) {
 }
 ```
 
-## 3. Testing Banker Flows in `*_test.gno`
+## 3. Unit Testing Banker Flows in `*_test.gno`
 In unit tests (`func TestDepositWithdraw(cur realm, t *testing.T)`):
 - Set caller context with `testing.SetRealm(testing.NewUserRealm(alice))`.
 - Simulate incoming coins with `testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1_000_000}})` before calling `Deposit(cross(cur))`, and `defer testing.SetOriginSend(nil)` afterward.
-- When testing `Withdraw` / `SendCoins` out of the realm, note that `testing.SetOriginSend(...)` alone does not credit the realm's bank balance in unit tests — also fund the realm address via `testing.IssueCoins(cur.Address(), chain.Coins{{Denom: "ugnot", Amount: 1_000_000}})` if you test withdrawing coins.
+- **Critical GnoVM Test Rule:** `testing.SetOriginSend(...)` alone checks the sent coins record but does NOT automatically fund the realm's bank balance for subsequent `SendCoins` withdrawals in unit tests — ALWAYS also fund the realm address via `testing.IssueCoins(cur.Address(), chain.Coins{{Denom: "ugnot", Amount: 1_000_000}})` before testing withdrawals!
+- Display user-friendly units in `Render()`: show both GNOT readability (`1 GNOT = 1,000,000 ugnot`) or exact `ugnot` integer amounts clearly.
