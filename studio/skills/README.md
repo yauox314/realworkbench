@@ -1,51 +1,40 @@
-# RealmWorkbench Dynamic Skill Engine
+# RealmWorkbench Dynamic Skill Engine (v2)
 
-This directory houses modular Gno.land skill packs loaded dynamically by `studio/src/lib/agent/skillEngine.ts`.
+This directory powers the **4-Axis Dynamic Skill Engine** (`studio/src/lib/agent/skillEngine.ts`), modeled after `agentskills.io` Progressive Disclosure, OpenZeppelin Skills, and Trail of Bits security invariants.
 
-## Adding a Drop-In Local Skill
+## 1. Skill Frontmatter Schema
 
-Create any new `.md` file in this directory with YAML-style top frontmatter:
+Every `.md` file in `studio/skills/` (except `README.md`) declares structured metadata:
 
 ```markdown
 ---
-id: my-custom-skill
-title: My Custom Gno Skill
+id: dex-amm
+title: DEX & Constant-Product AMM Pools
 version: 1.0.0
 layer: auto
-priority: 80
+priority: 89
 chains: onyx-1, gno-0.9
-summary: One-line summary shown in the Dynamic Skill Catalog Index.
-triggers: keyword1, keyword2, keyword3
+axis: domain
+tags: dex, swap, amm, liquidity, pool, exchange, trade
+requires: tokens-and-banker, defi-security-invariants, interrealm-security
+excludes: governance-and-daos, social-apps-and-commerce, grc20-grc721-assets
+summary: Self-contained x*y=k AMM pool with 30bps fee, LP share locking, slippage protection, and SVG reserve chart.
+triggers: dex, swap, amm, liquidity, pool, exchange, trading
 ---
-# Skill Instructions...
 ```
 
-- `layer: always` — Always injected into the base system prompt (`core-guardrails`, `product-architect`).
-- `layer: auto` — Automatically selected and injected when the user prompt or workspace state matches `triggers`.
-- `layer: on-demand` — Listed in the compact Skill Catalog Index and loaded via `load_gno_skill(topic)` when needed.
-- `chains` — Comma-separated chain IDs or Gno versions (`all` applies everywhere; specific values allow filtering skills per chain upgrade).
+### Field Reference
+- `axis`: `lifecycle | domain | primitive | security | reference`
+- `layer`:
+  - `always`: Always active (`core-guardrails`, `product-architect`).
+  - `auto`: Activated on demand when `tags` / `triggers` match user intent or pulled in via `requires`.
+  - `on-demand`: Listed in the compact Tier-1 Discovery Catalog Index (`golden-examples`) and fetched via `load_gno_skill` or `load_skill_bundle`.
+- `tags`: Canonical topic tags used for tag-based routing and `load_skill_bundle(tags: [...])`.
+- `requires`: Transitive skill IDs automatically bundled alongside this skill (e.g., `dex-amm` automatically pulls `tokens-and-banker`, `defi-security-invariants`, and `interrealm-security`).
+- `excludes`: Incompatible domain skill IDs suppressed once this domain is selected (prevents context pollution and saves tokens).
+- `chains`: `all` or comma-separated chain/version tags matched against the live probed `ChainProfile`.
 
-## Hot-Reloading via Remote Skill Registry (`SKILL_REGISTRY_URL`)
-
-To push new Gno language rules or chain upgrade patches without redeploying the Studio app, set `SKILL_REGISTRY_URL` to an HTTPS JSON manifest URL:
-
-```json
-{
-  "version": "2026.12",
-  "skills": [
-    {
-      "id": "core-guardrails",
-      "title": "Core Gno.land Guardrails",
-      "version": "2.1.0",
-      "layer": "always",
-      "priority": 100,
-      "chains": ["onyx-1", "mainnet-1"],
-      "summary": "Updated chain guardrails hot-reloaded without redeploy.",
-      "triggers": ["gno", "realm"],
-      "content": "--- full markdown body ---"
-    }
-  ]
-}
-```
-
-Remote entries override local skills sharing the same `id`, or add brand-new skill IDs automatically within `SKILL_CACHE_TTL_MS` (default `600000` ms / 10 minutes).
+## 2. Three-Tier Progressive Disclosure
+1. **Tier 1 (Discovery Catalog):** Minimal token footprint listing available unloaded skills grouped by `axis` with `[tags]`.
+2. **Tier 2 (Auto-Activation + Dependency Graph):** Only the matched domain + required primitives/security skills are injected (up to 4 skills / 18k chars).
+3. **Tier 3 (On-Demand / Hot-Reload):** `load_skill_bundle` or `load_gno_skill` fetches deep reference examples or remote overrides from `SKILL_REGISTRY_URL` without redeploying Studio.

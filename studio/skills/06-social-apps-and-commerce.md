@@ -5,6 +5,10 @@ version: 1.0.0
 layer: auto
 priority: 80
 chains: onyx-1, gno-0.9
+axis: domain
+tags: social, guestbook, loyalty, event, ticket, commerce, bounty
+requires: interrealm-security
+excludes: dex-amm, stablecoin-vault
 summary: Ready-to-use Gno patterns for loyalty cards, event RSVP/tickets, guestbooks, marketplaces, and club trackers.
 triggers: guestbook, social, post, comment, forum, blog, loyalty, stamp, punch, reward, event, ticket, rsvp, club, membership, leaderboard, quiz, task, marketplace, listing, catalog, directory, coffee, shop, store, 방명록, 커뮤니티, 이벤트, 티켓, 멤버십, 포인트
 ---

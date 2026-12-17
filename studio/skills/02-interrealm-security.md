@@ -5,6 +5,10 @@ version: 2.0.0
 layer: auto
 priority: 90
 chains: onyx-1, gno-0.9
+axis: security
+tags: security, auth, crossing, access-control, audit
+requires: 
+excludes: 
 summary: Crossing provenance, AssertOriginCall boundaries, deterministic storage, and adversarial revive() tests.
 triggers: security, auth, admin, owner, role, permission, vault, escrow, dao, governance, withdraw, transfer, multisig, audit, attack, panic, crossing, access, 보안, 권한, 관리자, 검증
 ---

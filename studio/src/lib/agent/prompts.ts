@@ -72,8 +72,8 @@ export function buildSystemPrompt(params: {
 
   const catalogSection = params.catalogIndex
     ? [
-        "## Dynamic Skill Catalog Index (On-Demand via `load_gno_skill`)",
-        "The skills below are available if you need specialized patterns not yet loaded above:",
+        "## Dynamic Skill Catalog Index (Tier 1 — Load via `load_skill_bundle` or `load_gno_skill`)",
+        "If the user's request involves a domain not yet loaded above (especially for indirect phrasing or non-English prompts), call `load_skill_bundle(tags: [...])` once to load the domain + required security/math rules together:",
         params.catalogIndex,
       ].join("\n")
     : "";

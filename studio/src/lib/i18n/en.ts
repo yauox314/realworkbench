@@ -97,6 +97,7 @@ export const en: Dictionary = {
     toolDone: "Done",
     toolLabels: {
       load_gno_skill: "Checking Gno.land best practices",
+      load_skill_bundle: "Loading domain skill bundle",
       inspect_onyx_realm: "Reading live app on Onyx",
       verify_gno_package: "Running automated safety tests",
       preview_gno_render: "Generating live app preview",

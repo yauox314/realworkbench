@@ -5,6 +5,10 @@ version: 2.0.0
 layer: auto
 priority: 85
 chains: onyx-1, gno-0.9
+axis: primitive
+tags: ui, gnoweb, render, svg, dashboard
+requires: 
+excludes: 
 summary: Subpath routing, 1-click ?help&__func= transaction links, and CSP-safe base64 SVG banners/charts.
 triggers: ui, render, page, dashboard, table, chart, badge, svg, card, profile, board, guestbook, blog, shop, ticket, poll, gallery, button, link, 화면, 대시보드, 차트, 미리보기
 ---

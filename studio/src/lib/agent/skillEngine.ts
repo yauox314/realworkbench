@@ -5,6 +5,7 @@ import type { ChainProfile } from "./chainProfile";
 
 export type SkillLayer = "always" | "auto" | "on-demand";
 export type SkillSource = "local" | "remote";
+export type SkillAxis = "domain" | "primitive" | "security" | "lifecycle" | "reference";
 
 export interface SkillDefinition {
   id: string;
@@ -13,6 +14,10 @@ export interface SkillDefinition {
   layer: SkillLayer;
   priority: number;
   chains: string[];
+  axis: SkillAxis;
+  tags: string[];
+  requires: string[];
+  excludes: string[];
   summary: string;
   triggers: string[];
   body: string;
@@ -28,6 +33,13 @@ export interface SkillSelectionResult {
   catalogIndex: string;
 }
 
+export interface SkillBundleResult {
+  requested: { tags: string[]; skillIds: string[] };
+  resolvedIds: string[];
+  totalChars: number;
+  bundleMarkdown: string;
+}
+
 export interface SkillRegistrySnapshot {
   skills: SkillDefinition[];
   remoteRegistryEnabled: boolean;
@@ -38,8 +50,8 @@ const DEFAULT_CACHE_TTL_MS = 600_000;
 const REMOTE_TIMEOUT_MS = 4000;
 const MAX_REMOTE_SKILLS = 30;
 const MAX_SKILL_BODY_CHARS = 24_576;
-const MAX_AUTO_SKILLS = 3;
-const MAX_AUTO_SKILL_CHARS = 14_000;
+const MAX_AUTO_SKILLS = 4;
+const MAX_AUTO_SKILL_CHARS = 18_000;
 
 interface RemoteCacheState {
   skills: SkillDefinition[];
@@ -61,10 +73,35 @@ function splitCsv(raw: string): string[] {
     .filter(Boolean);
 }
 
+function toStringArray(raw: unknown, lower = false): string[] {
+  let items: string[] = [];
+  if (Array.isArray(raw)) {
+    items = raw.filter((v): v is string => typeof v === "string").map((v) => v.trim());
+  } else if (typeof raw === "string") {
+    items = splitCsv(raw);
+  }
+  const clean = items.filter(Boolean);
+  return lower ? clean.map((s) => s.toLowerCase()) : clean;
+}
+
 function normalizeLayer(raw?: string): SkillLayer {
   const val = (raw || "").trim().toLowerCase();
   if (val === "always" || val === "auto" || val === "on-demand") return val;
   return "auto";
+}
+
+function normalizeAxis(raw?: string): SkillAxis {
+  const val = (raw || "").trim().toLowerCase();
+  if (
+    val === "domain" ||
+    val === "primitive" ||
+    val === "security" ||
+    val === "lifecycle" ||
+    val === "reference"
+  ) {
+    return val;
+  }
+  return "domain";
 }
 
 function normalizePriority(raw?: unknown): number {
@@ -74,7 +111,8 @@ function normalizePriority(raw?: unknown): number {
 }
 
 /**
- * Parses YAML-style top frontmatter and markdown body from a skill file.
+ * Parses YAML-style top frontmatter (including taxonomy & dependency graph fields)
+ * and markdown body from a skill file.
  */
 export function parseSkillMarkdown(
   raw: string,
@@ -107,6 +145,10 @@ export function parseSkillMarkdown(
     layer: normalizeLayer(meta.layer),
     priority: normalizePriority(meta.priority),
     chains: meta.chains ? splitCsv(meta.chains) : ["all"],
+    axis: normalizeAxis(meta.axis),
+    tags: meta.tags ? splitCsv(meta.tags.toLowerCase()) : [],
+    requires: meta.requires ? splitCsv(meta.requires) : [],
+    excludes: meta.excludes ? splitCsv(meta.excludes) : [],
     summary: (meta.summary || "Specialized Gno.land skill guide.").trim(),
     triggers: meta.triggers ? splitCsv(meta.triggers.toLowerCase()) : [],
     body: body.slice(0, MAX_SKILL_BODY_CHARS),
@@ -176,6 +218,10 @@ interface RemoteSkillEntry {
   layer?: unknown;
   priority?: unknown;
   chains?: unknown;
+  axis?: unknown;
+  tags?: unknown;
+  requires?: unknown;
+  excludes?: unknown;
   summary?: unknown;
   triggers?: unknown;
   content?: unknown;
@@ -218,18 +264,7 @@ export async function loadRemoteSkills(forceRefresh = false): Promise<SkillDefin
       }
       if (!body) continue;
 
-      const chains = Array.isArray(entry.chains)
-        ? entry.chains.filter((c): c is string => typeof c === "string" && Boolean(c.trim()))
-        : typeof entry.chains === "string"
-        ? splitCsv(entry.chains)
-        : ["all"];
-
-      const triggers = Array.isArray(entry.triggers)
-        ? entry.triggers.filter((t): t is string => typeof t === "string").map((t) => t.trim().toLowerCase()).filter(Boolean)
-        : typeof entry.triggers === "string"
-        ? splitCsv(entry.triggers.toLowerCase())
-        : [];
-
+      const chains = toStringArray(entry.chains);
       loaded.push({
         id,
         title: typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : id,
@@ -237,11 +272,15 @@ export async function loadRemoteSkills(forceRefresh = false): Promise<SkillDefin
         layer: normalizeLayer(typeof entry.layer === "string" ? entry.layer : undefined),
         priority: normalizePriority(entry.priority),
         chains: chains.length > 0 ? chains : ["all"],
+        axis: normalizeAxis(typeof entry.axis === "string" ? entry.axis : undefined),
+        tags: toStringArray(entry.tags, true),
+        requires: toStringArray(entry.requires),
+        excludes: toStringArray(entry.excludes),
         summary:
           typeof entry.summary === "string" && entry.summary.trim()
             ? entry.summary.trim()
             : "Remote hot-reloaded Gno.land skill.",
-        triggers,
+        triggers: toStringArray(entry.triggers, true),
         body: body.slice(0, MAX_SKILL_BODY_CHARS),
         source: "remote",
       });
@@ -296,14 +335,13 @@ export async function getSkillCatalog(options?: {
   };
 }
 
-function matchesTrigger(textLower: string, trigger: string): boolean {
-  if (!trigger) return false;
-  // Use word boundaries for short ASCII tokens to avoid noisy substring hits
-  if (/^[a-z0-9]{1,3}$/.test(trigger)) {
-    const escaped = trigger.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function matchesKeyword(textLower: string, kw: string): boolean {
+  if (!kw) return false;
+  if (/^[a-z0-9]{1,3}$/.test(kw)) {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return new RegExp(`\\b${escaped}\\b`, "i").test(textLower);
   }
-  return textLower.includes(trigger);
+  return textLower.includes(kw);
 }
 
 function scoreAutoSkill(
@@ -314,9 +352,22 @@ function scoreAutoSkill(
   hasExistingFiles: boolean
 ): number {
   let score = 0;
+  const matchedTags = new Set<string>();
+
+  for (const tag of skill.tags) {
+    if (matchesKeyword(latestLower, tag)) {
+      score += 4;
+      matchedTags.add(tag);
+    } else if (historyLower && matchesKeyword(historyLower, tag)) {
+      score += 1.5;
+      matchedTags.add(tag);
+    }
+  }
+
   for (const trig of skill.triggers) {
-    if (matchesTrigger(latestLower, trig)) score += 3;
-    else if (historyLower && matchesTrigger(historyLower, trig)) score += 1;
+    if (matchedTags.has(trig)) continue;
+    if (matchesKeyword(latestLower, trig)) score += 3;
+    else if (historyLower && matchesKeyword(historyLower, trig)) score += 1;
   }
 
   if (skill.id === "self-healing-debugger" && hasExistingFiles) {
@@ -333,8 +384,80 @@ function scoreAutoSkill(
 }
 
 /**
- * Selects always-on skills, up to 3 high-relevance auto skills within budget,
- * and builds the compact Skill Catalog Index for on-demand tool loading.
+ * Resolves a dependency-aware bundle from ordered seed skills while respecting
+ * excludes, cycle detection, and character/count caps.
+ */
+function resolveDependencyBundle(params: {
+  seeds: SkillDefinition[];
+  allSkills: SkillDefinition[];
+  skipIds?: Set<string>;
+  maxSkills: number;
+  maxChars: number;
+}): SkillDefinition[] {
+  const byId = new Map(params.allSkills.map((s) => [s.id, s]));
+  const selected: SkillDefinition[] = [];
+  const selectedIds = new Set<string>();
+  const excludedIds = new Set<string>();
+  let remainingChars = params.maxChars;
+
+  const canAdd = (skill: SkillDefinition): boolean => {
+    if (params.skipIds?.has(skill.id)) return false;
+    if (selectedIds.has(skill.id) || excludedIds.has(skill.id)) return false;
+    if (selected.length >= params.maxSkills) return false;
+    if (skill.body.length > remainingChars && selected.length > 0) return false;
+    if (skill.excludes.some((exId) => selectedIds.has(exId))) return false;
+    return true;
+  };
+
+  const addWithRequires = (root: SkillDefinition, visiting: Set<string>) => {
+    if (!canAdd(root) || visiting.has(root.id)) return;
+    visiting.add(root.id);
+
+    // Add primary skill first so exclusions take precedence cleanly
+    selected.push(root);
+    selectedIds.add(root.id);
+    remainingChars -= root.body.length;
+    for (const ex of root.excludes) excludedIds.add(ex);
+
+    // Pull transitive requirements declared by this skill
+    for (const reqId of root.requires) {
+      const dep = byId.get(reqId);
+      if (dep) addWithRequires(dep, visiting);
+    }
+  };
+
+  for (const seed of params.seeds) {
+    if (selected.length >= params.maxSkills) break;
+    addWithRequires(seed, new Set<string>());
+  }
+
+  return selected;
+}
+
+function buildCompactCatalogIndex(catalogSkills: SkillDefinition[]): string {
+  if (catalogSkills.length === 0) {
+    return "- (All available skills are already active in your context.)";
+  }
+
+  const axisOrder: SkillAxis[] = ["domain", "primitive", "security", "lifecycle", "reference"];
+  const sections: string[] = [];
+
+  for (const axis of axisOrder) {
+    const group = catalogSkills.filter((s) => s.axis === axis);
+    if (group.length === 0) continue;
+    sections.push(`### ${axis.toUpperCase()}`);
+    for (const s of group) {
+      const tagStr = s.tags.length > 0 ? ` · tags: [${s.tags.join(", ")}]` : "";
+      sections.push(`- \`${s.id}\` (${s.title}${tagStr}): ${s.summary}`);
+    }
+  }
+
+  return sections.join("\n");
+}
+
+/**
+ * Selects always-on skills, top matched auto domain/lifecycle skills plus their
+ * transitive dependency requirements, and returns a compact Tier-1 Discovery Index.
  */
 export async function selectSkillsForRequest(params: {
   prompt: string;
@@ -346,6 +469,7 @@ export async function selectSkillsForRequest(params: {
   const { skills } = await getSkillCatalog({ chainProfile: params.chainProfile });
 
   const alwaysSkills = skills.filter((s) => s.layer === "always");
+  const alwaysIds = new Set(alwaysSkills.map((s) => s.id));
   const candidateAuto = skills.filter((s) => s.layer === "auto");
 
   const latestLower = (params.prompt || "").toLowerCase();
@@ -357,34 +481,89 @@ export async function selectSkillsForRequest(params: {
       score: scoreAutoSkill(skill, latestLower, historyLower, params.mode, params.hasExistingFiles),
     }))
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || b.skill.priority - a.skill.priority);
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      // On equal score, prioritize domain skills so domain dependencies resolve cleanly
+      if (a.skill.axis !== b.skill.axis) {
+        if (a.skill.axis === "domain") return -1;
+        if (b.skill.axis === "domain") return 1;
+      }
+      return b.skill.priority - a.skill.priority;
+    });
 
-  const autoSkills: SkillDefinition[] = [];
-  let charBudget = MAX_AUTO_SKILL_CHARS;
-
-  for (const { skill } of scored) {
-    if (autoSkills.length >= MAX_AUTO_SKILLS) break;
-    if (skill.body.length > charBudget && autoSkills.length > 0) continue;
-    autoSkills.push(skill);
-    charBudget -= skill.body.length;
-  }
+  const autoSkills = resolveDependencyBundle({
+    seeds: scored.map((entry) => entry.skill),
+    allSkills: skills,
+    skipIds: alwaysIds,
+    maxSkills: MAX_AUTO_SKILLS,
+    maxChars: MAX_AUTO_SKILL_CHARS,
+  });
 
   const activeIds = new Set([...alwaysSkills, ...autoSkills].map((s) => s.id));
   const catalogSkills = skills.filter((s) => !activeIds.has(s.id));
-
-  const catalogLines =
-    catalogSkills.length > 0
-      ? catalogSkills.map(
-          (s) => `- \`${s.id}\` (${s.title} · v${s.version} · ${s.source}): ${s.summary}`
-        )
-      : ["- (All available skills are already active in your context.)"];
 
   return {
     alwaysSkills,
     autoSkills,
     activeSkills: [...alwaysSkills, ...autoSkills],
     catalogSkills,
-    catalogIndex: catalogLines.join("\n"),
+    catalogIndex: buildCompactCatalogIndex(catalogSkills),
+  };
+}
+
+/**
+ * Loads a coordinated bundle of skills by tags and/or skill IDs in a single call,
+ * automatically pulling transitive `requires` and honoring `excludes`.
+ */
+export async function getSkillBundleByTagsOrIds(params: {
+  tags?: string[];
+  skillIds?: string[];
+  chainProfile?: ChainProfile;
+}): Promise<SkillBundleResult> {
+  const { skills } = await getSkillCatalog({ chainProfile: params.chainProfile });
+  const reqTags = (params.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const reqIds = (params.skillIds || []).map((id) => id.trim()).filter(Boolean);
+
+  const scoredSeeds = skills
+    .map((skill) => {
+      let matchScore = 0;
+      if (reqIds.includes(skill.id)) matchScore += 10;
+      for (const rt of reqTags) {
+        if (skill.id.toLowerCase() === rt) matchScore += 8;
+        if (skill.tags.includes(rt)) matchScore += 5;
+        else if (skill.triggers.includes(rt)) matchScore += 2;
+      }
+      return { skill, matchScore };
+    })
+    .filter((entry) => entry.matchScore > 0)
+    .sort((a, b) => b.matchScore - a.matchScore || b.skill.priority - a.skill.priority);
+
+  const resolved = resolveDependencyBundle({
+    seeds: scoredSeeds.map((e) => e.skill),
+    allSkills: skills,
+    maxSkills: 5,
+    maxChars: 22_000,
+  });
+
+  if (resolved.length === 0) {
+    const available = skills.map((s) => `${s.id} [${s.tags.join(",")}]`).join("; ");
+    return {
+      requested: { tags: reqTags, skillIds: reqIds },
+      resolvedIds: [],
+      totalChars: 0,
+      bundleMarkdown: `No matching skills found. Available catalog: ${available}`,
+    };
+  }
+
+  const bundleMarkdown = resolved
+    .map((s) => `## [Skill: ${s.id} · v${s.version} (${s.axis})]\n${s.body}`)
+    .join("\n\n---\n\n");
+
+  return {
+    requested: { tags: reqTags, skillIds: reqIds },
+    resolvedIds: resolved.map((s) => s.id),
+    totalChars: bundleMarkdown.length,
+    bundleMarkdown,
   };
 }
 

@@ -5,6 +5,10 @@ version: 2.0.0
 layer: auto
 priority: 88
 chains: onyx-1, gno-0.9
+axis: primitive
+tags: banker, ugnot, coins, balances, treasury
+requires: interrealm-security
+excludes: 
 summary: Safe ugnot deposits via chain/runtime/unsafe, 2-arg banker.NewBanker payouts, and IssueCoins unit tests.
 triggers: token, coin, ugnot, gnot, banker, balance, pay, payment, tip, donate, donation, fund, crowdfund, vault, piggy, savings, escrow, bounty, prize, reward, deposit, withdraw, treasury, split, expense, fee, stake, buy, sell, shop, raffle, 토큰, 결제, 기부, 펀드, 금고, 후원
 ---

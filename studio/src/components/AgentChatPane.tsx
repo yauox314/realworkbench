@@ -388,12 +388,21 @@ export function AgentChatPane({
                     const inv = part.toolInvocation;
                     const done = inv.state === "result";
                     const baseLabel = t.agent.toolLabels[inv.toolName] || inv.toolName;
-                    const rawTopic =
-                      inv.toolName === "load_gno_skill" &&
-                      typeof (inv as { args?: { topic?: unknown } }).args?.topic === "string"
-                        ? (inv as { args: { topic: string } }).args.topic.trim()
-                        : "";
-                    const friendlyLabel = rawTopic ? `${baseLabel} · ${rawTopic}` : baseLabel;
+                    let detailSuffix = "";
+                    const invArgs = (inv as { args?: { topic?: unknown; tags?: unknown; skillIds?: unknown } }).args;
+                    if (inv.toolName === "load_gno_skill" && typeof invArgs?.topic === "string" && invArgs.topic.trim()) {
+                      detailSuffix = invArgs.topic.trim();
+                    } else if (inv.toolName === "load_skill_bundle") {
+                      const tagList = Array.isArray(invArgs?.tags)
+                        ? invArgs.tags.filter((v): v is string => typeof v === "string")
+                        : [];
+                      const idList = Array.isArray(invArgs?.skillIds)
+                        ? invArgs.skillIds.filter((v): v is string => typeof v === "string")
+                        : [];
+                      const combined = [...tagList, ...idList].filter(Boolean);
+                      if (combined.length > 0) detailSuffix = combined.join(", ");
+                    }
+                    const friendlyLabel = detailSuffix ? `${baseLabel} · ${detailSuffix}` : baseLabel;
                     const passBadge =
                       done &&
                       inv.toolName === "verify_gno_package" &&

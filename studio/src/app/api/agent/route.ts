@@ -11,7 +11,7 @@ import {
   createJsonModelFailoverFetch,
 } from "@/lib/agent/geminiFetch";
 import { resolveModelCandidates, type AIProvider } from "@/lib/agent/modelDiscovery";
-import { getSkillById, selectSkillsForRequest } from "@/lib/agent/skillEngine";
+import { getSkillBundleByTagsOrIds, getSkillById, selectSkillsForRequest } from "@/lib/agent/skillEngine";
 import { checkTieredAgentQuota } from "@/lib/agent/rateLimit";
 import { runStaticCheck, type PackageFile } from "@/lib/gno/staticCheck";
 import type { Locale } from "@/lib/i18n/types";
@@ -240,6 +240,17 @@ export async function POST(req: NextRequest) {
       maxRetries: 1,
       maxSteps: 10,
       tools: {
+        load_skill_bundle: tool({
+          description:
+            "Load a coordinated bundle of Gno.land skills by tags (e.g. ['dex'], ['stablecoin'], ['grc721']) or skill IDs, automatically resolving required security and primitive dependencies in one step.",
+          parameters: z.object({
+            tags: z.array(z.string()).max(5).optional(),
+            skillIds: z.array(z.string()).max(5).optional(),
+          }),
+          execute: async ({ tags, skillIds }) => {
+            return await getSkillBundleByTagsOrIds({ tags, skillIds, chainProfile });
+          },
+        }),
         load_gno_skill: tool({
           description:
             "Load any specialized Gno.land skill guide by ID from the Dynamic Skill Catalog Index.",

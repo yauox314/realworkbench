@@ -5,6 +5,10 @@ version: 1.0.0
 layer: auto
 priority: 82
 chains: onyx-1, gno-0.9
+axis: domain
+tags: dao, governance, voting, poll, proposal, quorum
+requires: interrealm-security
+excludes: dex-amm, stablecoin-vault
 summary: Proposals, block-height deadlines, duplicate-vote guards, quorum checks, and live SVG vote bars.
 triggers: vote, voting, poll, ballot, dao, proposal, quorum, election, council, committee, member, governance, grant, decision, survey, 투표, 설문, 제안, 거버넌스
 ---

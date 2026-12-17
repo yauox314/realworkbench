@@ -5,6 +5,10 @@ version: 2.0.0
 layer: on-demand
 priority: 70
 chains: onyx-1, gno-0.9
+axis: reference
+tags: examples, reference, templates, starter
+requires: 
+excludes: 
 summary: Complete compilable Gno 0.9 reference realms (Guestbook, Vault, Voting) with verified tests.
 triggers: example, template, starter, sample, reference, boilerplate, 예시, 템플릿
 ---

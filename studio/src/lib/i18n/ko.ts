@@ -97,6 +97,7 @@ export const ko: Dictionary = {
     toolDone: "완료",
     toolLabels: {
       load_gno_skill: "Gno.land 설계 규칙 확인",
+      load_skill_bundle: "도메인 스킬 번들 불러오는 중",
       inspect_onyx_realm: "Onyx 라이브 앱 조회",
       verify_gno_package: "자동 안전성 테스트 실행",
       preview_gno_render: "실시간 앱 미리보기 생성",

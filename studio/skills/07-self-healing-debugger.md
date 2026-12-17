@@ -5,6 +5,10 @@ version: 1.0.0
 layer: auto
 priority: 92
 chains: onyx-1, gno-0.9
+axis: lifecycle
+tags: debug, fix, compiler, test, repair
+requires: 
+excludes: 
 summary: Precision error-to-fix table for common GnoVM compiler, unit test, banker, and deployment errors.
 triggers: error, fix, bug, fail, failing, panic, broken, debug, compile, test, repair, inert, update, modify, change, add, 오류, 수정, 디버그, 테스트
 ---

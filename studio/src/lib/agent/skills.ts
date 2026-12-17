@@ -3,14 +3,17 @@ import { loadLocalSkills } from "./skillEngine";
 export {
   getSkillCatalog,
   selectSkillsForRequest,
+  getSkillBundleByTagsOrIds,
   getSkillById,
   loadLocalSkills,
   loadRemoteSkills,
   parseSkillMarkdown,
   type SkillLayer,
   type SkillSource,
+  type SkillAxis,
   type SkillDefinition,
   type SkillSelectionResult,
+  type SkillBundleResult,
   type SkillRegistrySnapshot,
 } from "./skillEngine";
 
